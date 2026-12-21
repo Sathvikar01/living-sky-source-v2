@@ -8,3 +8,6 @@ __pycache__/
 
 # Vercel project metadata
 .vercel/
+
+# Node
+node_modules/
