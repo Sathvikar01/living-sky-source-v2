@@ -173,6 +173,6 @@ export function pageColours(s) {
   const light = s.night > 0.6 ? [0.95, 0.87, 0.66] : mix3([1, 0.8, 0.45], s.sun, 0.25);
   // The name sits in the lower half of the sky.
   const behind = mix3(s.hor, s.zen, 0.5), pale = [1, 0.965, 0.88], ink = [0.075, 0.085, 0.27];
-  return { sheet, raised, light, name: contrast(pale, behind) >= 3.1 ? pale : ink };
+  return { sheet, raised, light, name: contrast(pale, behind) >= contrast(ink, behind) ? pale : ink };
 }
 export const css = (c) => `rgb(${c.map((v) => Math.round(clamp(v, 0, 1) * 255)).join(" ")})`;

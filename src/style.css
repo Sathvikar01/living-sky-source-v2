@@ -244,7 +244,7 @@ footer{margin-top:auto;padding-top:56px;display:flex;flex-wrap:wrap;justify-cont
   #panel{inset:66px 12px auto auto}
   #name{font-size:min(16.8vw,30vh);top:40lvh}
   .hero-foot{bottom:92px;flex-direction:column;align-items:flex-start;gap:12px}
-  .statement{font-size:clamp(23px,6.5vw,28px)}
+  .statement{font-size:clamp(23px,6.5vw,28px);text-shadow:0 0 14px rgb(8 14 10/.6)}
   .hero-foot .btn:not(.main) span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #greet{display:none}
   #contact{padding-bottom:104px}
