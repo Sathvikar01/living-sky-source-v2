@@ -20,7 +20,7 @@ let sky = now(), painter = null, colours = null;
 function tint() {
   colours = pageColours(sky);
   const set = (k, c) => root.style.setProperty(k, css(c));
-  set("--sheet", colours.sheet); set("--raised", colours.raised); set("--light", colours.light); set("--name", colours.name);
+  set("--sheet", colours.sheet); set("--light", colours.light); set("--name", colours.name);
   set("--zen", sky.zen); set("--hor", sky.hor); set("--land", [0.13, 0.2, 0.1].map((v, i) => v * (0.35 + 0.65 * sky.amb[i])));
   D.querySelector('meta[name="theme-color"]').content = css(colours.sheet);
 }
@@ -134,22 +134,22 @@ D.addEventListener("visibilitychange", () => { if (!D.hidden) change(false); });
 readout(); dayTrack();
 
 /* ---------- scrolling ---------- */
-const open = new Set(); let queued = false;
+let queued = false; const last = $("contact"), swing = (v) => v * v * (3 - 2 * v);
 function scrolled() {
   queued = false; if (!painter) return;
   const y = scrollY, vh = innerHeight, max = Math.max(1, root.scrollHeight - vh), out = clamp(y / (vh * 0.8), 0, 1);
-  // past the hero the painting steps back, so the headings on it stay readable
-  painter.scroll(y, clamp(y / max, 0, 1), { dim: 1 - 0.46 * out, ground: 0.34 + 0.4 * out });
+  // broad, calm strokes cover the picture while there is text to read; at Contact they leave again
+  const broad = swing(clamp((y / vh - 0.25) / 0.6, 0, 1)) * (1 - swing(clamp(((y + vh - last.offsetTop) / vh - 0.4) / 0.55, 0, 1)));
+  const detail = (v) => v + (1 - v) * broad; // dim and ground belong to the detailed picture only
+  painter.scroll(y, clamp(y / max, 0, 1), { broad, dim: detail(1 - 0.46 * out), ground: detail(0.34 + 0.4 * out) });
 }
 addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(scrolled); } }, { passive: true });
-const eye = new IntersectionObserver((es) => { es.forEach((e) => (e.isIntersecting ? open.add(e.target) : open.delete(e.target))); if (painter) painter.run(open.size > 0); }, { rootMargin: "-2px 0px" }); // edges that only touch do not count
-D.querySelectorAll(".open").forEach((n) => eye.observe(n));
 const links = [...D.querySelectorAll("#nav a")];
 const spy = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((a) => (a.hash === "#" + e.target.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))); }), { rootMargin: "-45% 0px -54% 0px" });
 D.querySelectorAll("main>section").forEach((n) => spy.observe(n));
 
 /* ---------- painting by hand ---------- */
-const free = (t) => t instanceof Element && t.closest(".open") && !t.closest("a,button,p,h2,h3,ul,ol,dl,.plate-in,.stone,#panel");
+const free = (t) => t instanceof Element && t.closest(".open") && !t.closest("a,button,p,h2,h3,ul,ol,dl,.stone,#panel");
 let brush = null, colour = 0;
 const pigments = () => [[0.93, 0.29, 0.13], colours.light, mix3(sky.hor, [1, 1, 1], 0.35), [0.98, 0.73, 0.22], mix3(sky.zen, [0.35, 0.75, 0.85], 0.5), [0.99, 0.96, 0.9]];
 const vary = (c) => c.map((v) => clamp(v * (0.86 + Math.random() * 0.28), 0, 1));
@@ -157,7 +157,7 @@ let px = 0, py = 0, seen = false;
 addEventListener("pointermove", (e) => {
   if (!painter || e.pointerType === "touch") return;
   const dx = seen ? e.clientX - px : 0, dy = seen ? e.clientY - py : 0; px = e.clientX; py = e.clientY; seen = true;
-  if (open.size) painter.point(px, py, dx, dy);
+  painter.point(px, py, dx, dy);
   if (!brush) return;
   brush.gone += Math.hypot(dx, dy);
   while (brush.gone > 9) {
@@ -199,7 +199,7 @@ D.addEventListener("click", async (e) => {
     if (paintedSky !== sky) paintedSky = sky;
     p.sky(sky, "paint"); root.classList.add("gl");
     D.fonts.load("100px Rozha").then(() => { letter(); root.classList.add("lettered"); });
-    p.run(open.size > 0 || scrollY < innerHeight); scrolled();
+    p.run(true); scrolled();
     const hint = $("hint"); hint.textContent = FINE ? "Drag across the sky to paint on it." : "Tap the sky to paint on it."; hint.hidden = false;
     window.__painter = p;
   } catch (err) { console.warn("The sky is not painted:", err.message); }

@@ -34,6 +34,9 @@ are committed, so a deployment needs no build step.
 4. A few new strokes land on the sky all the time, so the clouds move. When the light or the weather
    changes, new strokes cover the old picture.
 
+Behind text, the picture turns into broad calm strokes. Each one takes its colour from a small blurred copy of
+the scene, so every section has the colours of the live sky. There are no coloured panels.
+
 The name is a fourth texture between the sky and the trees. The `h1` stays in the page for search engines,
 screen readers and browsers without WebGL2.
 

@@ -165,14 +165,13 @@ export function skyAt({ ms, lat, lon, wx = null, cond = null }) {
 /* Colours of the page, mixed from the colours of the sky. Text stays light, so the
    sheet is scaled to one fixed, dark luminance: contrast does not depend on the weather. */
 export function pageColours(s) {
-  // indigo at night, cobalt by day, plum when the sun is low, slate under heavy cloud
-  const low = smooth(-7, -1, s.el) * (1 - smooth(6, 15, s.el)), heavy = Math.max(s.cloud * 0.35, s.rain * 0.7, s.storm);
-  const rich = mix3(mix3(s.zen, [0.36, 0.15, 0.33], low * 0.85), [0.2, 0.31, 0.42], heavy * 0.7);
+  // a near-neutral dark with a breath of the sky in it
+  const mid = mix3(s.zen, s.hor, 0.5), grey = luma(mid), rich = mid.map((v) => grey + (v - grey) * 0.16);
   const toLum = (c, target) => { let lo = 0, hi = 6; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (luminance(c.map((v) => clamp(v * m, 0, 1))) > target) hi = m; else lo = m; } return c.map((v) => clamp(v * lo, 0, 1)); };
-  const sheet = toLum(rich, 0.0165), raised = toLum(rich, 0.032);
+  const sheet = toLum(rich, 0.0095);
   const light = s.night > 0.6 ? [0.95, 0.87, 0.66] : mix3([1, 0.8, 0.45], s.sun, 0.25);
   // The name sits in the lower half of the sky.
   const behind = mix3(s.hor, s.zen, 0.5), pale = [1, 0.965, 0.88], ink = [0.075, 0.085, 0.27];
-  return { sheet, raised, light, name: contrast(pale, behind) >= contrast(ink, behind) ? pale : ink };
+  return { sheet, light, name: contrast(pale, behind) >= contrast(ink, behind) ? pale : ink };
 }
 export const css = (c) => `rgb(${c.map((v) => Math.round(clamp(v, 0, 1) * 255)).join(" ")})`;

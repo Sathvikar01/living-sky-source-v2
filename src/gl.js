@@ -422,36 +422,119 @@ precision highp float;
 uniform vec3 uC; out vec4 o;
 void main(){ o = vec4(uC, 1.); }`;
 
+/* ---------- broad strokes: the calm version of the picture, behind the text ----------
+   The map is painted once for each canvas size. For every pixel it keeps the centre of the
+   stroke that covers it (rg), the light on the bristles (b) and when the stroke lands (a). */
+const MAP_VS = glsl`#version 300 es
+precision highp float;
+uniform float uAspW, uN; uniform vec2 uGrid;
+out vec2 vQ; flat out vec4 vS; flat out vec3 vR;
+float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
+void main(){
+  float k = mod(float(gl_InstanceID)*389., uN), r1 = h11(k + 1.7), r2 = h11(k + 9.1), r3 = h11(k + 23.3), r4 = h11(k + 41.9);
+  vec2 cell = vec2(mod(k, uGrid.x), floor(k/uGrid.x));
+  vec2 p = ((cell + vec2(r1, r2)*1.1 - .05 + vec2(mod(cell.y, 2.)*.5 - .25, 0.))/uGrid*1.12 - .56)*vec2(uAspW, 1.);
+  float a = (.30*sin(p.x*2.3 + p.y*3.6 + .6) + .17*sin(p.x*4.9 - p.y*6.4))*mix(.55, 1.25, smoothstep(-.25, .35, p.y)) + (r3 - .5)*.24;
+  vec2 d = vec2(cos(a), sin(a)); if (r4 > .5) d = -d;
+  vec2 sz = vec2(mix(.085, .165, r2), mix(.017, .031, r3)), cn = vec2(gl_VertexID & 1, gl_VertexID >> 1)*2. - 1.;
+  vQ = vec2(cn.x, cn.y*1.25);
+  vec2 wp = p + d*cn.x*sz.x + vec2(-d.y, d.x)*vQ.y*sz.y;
+  gl_Position = vec4(wp/vec2(uAspW, 1.)*2., 0., 1.);
+  vec2 c = clamp(p/vec2(uAspW, 1.) + .5, .01, .99);
+  vS = vec4(c, clamp(r4*.42 + c.y*.56, .01, .99), (r1 - .5)*.5);
+  vR = vec3(r1, r2, d.x);
+}`;
+const MAP_FS = glsl`#version 300 es
+precision highp float;
+in vec2 vQ; flat in vec4 vS; flat in vec3 vR; out vec4 o;
+` + NOISE + glsl`
+void main(){
+  float s = vQ.x*.5 + .5, u = vQ.x, v = vQ.y - vS.w*(u*u - .33)*.5;
+  float w = sqrt(max(1. - pow(abs(u), 5.), 0.))*(1. - .16*s), ed = abs(v)/max(w, .04);
+  float y = v*9. + vR.x*61., b = vn(vec2(y, s*2.2 + vR.y*23.)), b2 = vn(vec2(y + .5, s*2.2 + vR.y*23.)), f = vn(vec2(y*3.1, s*5. + vR.x*9.));
+  // the brush runs dry at its end and at its sides
+  if (ed + (b - .5)*.30 + (f - .5)*.16 > .97 || smoothstep(.62, 1., s)*.85 > b*.75 + f*.5) discard;
+  float side = -sign(v)*sign(vR.z);
+  float light = (b - .5)*.13 + (f - .5)*.05 + (b2 - b)*.16*sign(vR.z) - side*ed*ed*ed*.05 + (vR.y - .5)*.07;
+  o = vec4(vS.xy, clamp(.5 + light, 0., 1.), vS.z);
+}`;
+/* what lies under the strokes: every pixel is its own centre */
+const MAP_GROUND = glsl`#version 300 es
+precision highp float;
+uniform vec2 uDst; out vec4 o;
+void main(){ vec2 u = gl_FragCoord.xy/uDst; o = vec4(u, .47, clamp(.30 + u.y*.56, 0., .99)); }`;
+const BLUR = glsl`#version 300 es
+precision highp float;
+uniform sampler2D uRef; uniform vec2 uDst, uDir; out vec4 o;
+void main(){
+  vec2 u = gl_FragCoord.xy/uDst, d = uDir/uDst; vec3 c = textureLod(uRef, u, 0.).rgb*.16;
+  c += (textureLod(uRef, u + d*1.4, 0.).rgb + textureLod(uRef, u - d*1.4, 0.).rgb)*.20;
+  c += (textureLod(uRef, u + d*3.3, 0.).rgb + textureLod(uRef, u - d*3.3, 0.).rgb)*.14;
+  c += (textureLod(uRef, u + d*5.4, 0.).rgb + textureLod(uRef, u - d*5.4, 0.).rgb)*.08;
+  o = vec4(c, 1.);
+}`;
+const BROAD = glsl`#version 300 es
+precision highp float;
+uniform sampler2D uMap, uSoft; uniform float uB; uniform vec3 uZen, uHor; out vec4 o;
+float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+vec3 paint(vec4 m){
+  const vec3 Y = vec3(.2126, .7152, .0722);
+  vec3 c = textureLod(uSoft, m.rg, 0.).rgb;
+  c += (h21(floor(m.rg*255.)) - .5)*vec3(.050, .012, -.045)*(.3 + dot(c, vec3(.3333)));   // broken colour
+  float l = dot(c, Y), low = clamp((uHor.r - uHor.b)*1.7, 0., 1.);
+  // glaze: shadows lean to the top of the sky, lights to the horizon; leaves keep more of their green.
+  // when the sun is low the glaze is violet and ember
+  vec3 pig = mix(mix(uZen, vec3(.34, .20, .52), low*.75), mix(uHor, vec3(1., .47, .20), low*.62), smoothstep(.22, .74 + .1*low, l));
+  pig /= max(dot(pig, Y), .06);
+  c = mix(c, l*pig, .44 + .22*low - .30*smoothstep(.0, .12, c.g - max(c.r, c.b)));
+  // a stroke lands bright, near the colour of the picture, and then sinks into the ground
+  float sink = smoothstep(0., .38, uB*1.4 - m.a), k = mix(1./(1. + .35*l), 1.16/(1. + 2.55*l), sink);
+  float dark = 1. - smoothstep(.07, .22, dot(uZen, Y));  // a night sky is muted indigo, not royal blue
+  c += vec3(.055, .018, -.03)*low*(1. - smoothstep(.1, .45, l));   // low sun warms the ground
+  c += vec3(-.02, .012, .075)*dark*(1. - smoothstep(.02, .16, uZen.b - uZen.r));   // a storm leans to slate blue
+  return max(mix(vec3(l), c, mix(1.42, .74, dark)), 0.)*k*(.5 + m.b);   // white text must stay easy to read
+}
+void main(){
+  vec4 sum = vec4(0.);
+  for (int i = 0; i < 4; i++) {                        // four neighbours: soft edges between the strokes
+    vec4 m = texelFetch(uMap, min(ivec2(gl_FragCoord.xy) + ivec2(i & 1, i >> 1), textureSize(uMap, 0) - 1), 0);
+    if (m.a <= uB) sum += vec4(paint(m), 1.);
+  }
+  if (sum.a < .5) discard;
+  vec3 c = sum.rgb/sum.a + (h21(gl_FragCoord.xy) - .5)*.010;
+  o = vec4(clamp(c, 0., 1.)*sum.a*.25, sum.a*.25);
+}`;
+
 /* ---------- the composite: the only pass that runs on every frame ---------- */
 const COMPOSE = COMMON + glsl`
 out vec4 o;
 uniform sampler2D uFar, uBank, uMead, uName, uWetT;
 uniform vec4 uFarR, uBankR, uMeadR, uNameR;
-uniform float uS, uDim, uGround, uTouch, uNameOn; uniform vec3 uBankT, uMeadT;
+uniform float uS, uDim, uGround, uTouch, uNameOn, uPlain; uniform vec3 uBankT, uMeadT;
 vec4 lay(sampler2D t, vec4 r, vec2 p){ return texture(t, clamp((p - r.xy)/r.zw, .0015, .9985)); }
 vec4 letters(vec2 p){ vec2 u = (p - uNameR.xy)/uNameR.zw; if (uNameOn < .5 || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return vec4(0.); return texture(uName, u); }
 void main(){
   vec2 uv = gl_FragCoord.xy/uRes, p = (gl_FragCoord.xy - .5*uRes)/uRes.y, ptr = (uMouse - .5)*vec2(uAsp, 1.);
-  float H = -.03 + uS*.30, mx = uMouse.x - .5;
-  vec2 d = texture(uWetT, uv).xy; d *= min(1., .07/max(length(d), 1e-4));
-  vec2 q = p - d;
-  float my = q.y - uS*.27, by = q.y - uS*.36;
-  float gust = sin(uTime*.9 + q.x*3.1) + .5*sin(uTime*1.7 + q.x*7.3);
+  float H = -.03 + uS*.30;
+  // only the sky and, a little, the water are wet: nothing solid moves under the pointer
+  vec2 d = texture(uWetT, uv).xy*(1. - uPlain); d *= min(1., .07/max(length(d), 1e-4));
+  float my = p.y - uS*.27, by = p.y - uS*.36;
+  float gust = sin(uTime*.9 + p.x*3.1) + .5*sin(uTime*1.7 + p.x*7.3);
   float hm = max(my + .47, 0.);
-  vec4 me = lay(uMead, uMeadR, vec2(q.x - mx*.05 - (gust*(.05 + .22*uWind) + uWindX*uWind*.10)*hm*hm*2.2, my)); me.rgb *= uMeadT;
+  vec4 me = lay(uMead, uMeadR, vec2(p.x - gust*.07*uWind*hm*hm, my)); me.rgb *= uMeadT;
   vec3 col = vec3(0.);
   if (me.a < .995) {
-    float ht = max(by + .15, 0.);
-    vec4 ba = lay(uBank, uBankR, vec2(q.x - mx*.025 - (gust*(.020 + .10*uWind) + uWindX*uWind*.05)*ht*ht, by)); ba.rgb *= uBankT;
+    vec4 ba = lay(uBank, uBankR, vec2(p.x, by)); ba.rgb *= uBankT;
     if (ba.a < .995) {
-      float line = H + (vn(vec2(q.x*30., 2.)) - .5)*.004;
-      float h = q.y - line; vec2 at; float shade = 1.;
+      float line = H + (vn(vec2(p.x*30., 2.)) - .5)*.004;
+      float h = p.y - line; vec2 at; float shade = 1.;
       vec2 sp = sunP(H, uAsp), mp = moonP(H, uAsp);
       if (h >= 0.) {
-        at = vec2(q.x - mx*.010 + .0022*sin(q.y*21. + uTime*.33), h + .0018*sin(q.x*17. - uTime*.27));
+        float open = smoothstep(.145, .25, h);          // above the hills
+        at = vec2(p.x, h) + (vec2(.0022*sin(p.y*21. + uTime*.33), .0018*sin(p.x*17. - uTime*.27)) - d)*open;
         col = lay(uFar, uFarR, at).rgb;
-        vec4 le = letters(q); col = col*(1. - le.a) + le.rgb;
-        if (uNight > .01) {
+        vec4 le = letters(p); col = col*(1. - le.a) + le.rgb;
+        if (uNight > .01 && uPlain < .5) {
           float clear = smoothstep(.02, .16, h)*smoothstep(.36, .16, lum(col))*(1. - le.a)*uNight;
           if (clear > .01) for (int l = 0; l < 2; l++) {
             vec2 g = (p - vec2(0., H))*(l == 0 ? 46. : 96.) + float(l)*13.7, ci = floor(g), cf = fract(g) - .5;
@@ -465,17 +548,22 @@ void main(){
         }
       } else {
         float dp = -h;
-        float rip = sin(dp*330./(1. + dp*7.) + uTime*1.2 + vn(vec2(q.x*8., dp*55.))*5.);
+        float rip = sin(dp*330./(1. + dp*7.) + uTime*1.2 + vn(vec2(p.x*8., dp*55.))*5.);
         float amp = (.0016 + .005*uWind)*(.35 + dp*9.);
-        at = vec2(q.x - mx*.010 + rip*amp, dp*1.5 + .002 + rip*amp*.4);
+        at = vec2(p.x + rip*amp, dp*1.5 + .002 + rip*amp*.4) - vec2(d.x, -d.y)*.22*smoothstep(.02, .08, dp);
         col = lay(uFar, uFarR, at).rgb;
-        vec4 le = letters(vec2(q.x + rip*amp*1.4, line + dp*1.5)); col = col*(1. - le.a*.82) + le.rgb*.82;
+        // the name leaves only a broken shimmer on the water
+        if (uPlain < .5) {
+          vec4 le = vec4(0.); float bx = (vn(vec2(p.x*26., dp*120. - uTime*.35)) - .5)*.05;
+          for (int i = 0; i < 6; i++) { float f = float(i); le += letters(vec2(p.x + bx + rip*amp*(1. + f*.7) + (f - 2.5)*.004, line + dp*1.05 + .02 + f*.021)); }
+          le *= smoothstep(.34, .72, vn(vec2(p.x*7., dp*150. + uTime*.5)))*exp(-dp*8.)*.048; col = col*(1. - le.a) + le.rgb;
+        }
         float deep = clamp(dp/.2, 0., 1.);
         col = mix(col*vec3(.86,.91,.94), vec3(.05,.10,.12)*(uAmb*1.05 + .03), .16 + .34*deep);
-        float gl1 = vn(vec2(p.x*46., p.y*230. + uTime*1.5)); gl1 *= gl1; gl1 *= gl1*gl1;
-        col += uSunCol*gl1*exp(-abs(p.x - sp.x)*6.)*uSunVis*(1. - uCloud*.7)*3.4;
-        col += vec3(.86,.86,.88)*gl1*exp(-abs(p.x - mp.x)*8.)*uMoonVis*uNight*2.2;
-        if (uRain > .02) {
+        float gl1 = vn(vec2(p.x*64. + 9.*vn(vec2(p.y*40., 3.)), p.y*390. + uTime*1.2))*(.55 + .6*vn(vec2(p.x*11. - uTime*.25, p.y*70.))); gl1 *= gl1; gl1 *= gl1*gl1;
+        col += uSunCol*gl1*exp(-abs(p.x - sp.x)*6.)*uSunVis*(1. - uCloud*.7)*1.7;
+        col += vec3(.86,.86,.88)*gl1*exp(-abs(p.x - mp.x)*8.)*uMoonVis*uNight*1.1;
+        if (uRain > .02 && uPlain < .5) {
           vec2 rq = vec2(p.x*24., p.y*64.), ci = floor(rq), cf = fract(rq) - .5; float hr = h21(ci), ph = fract(uTime*.8 + hr*7.);
           float ring = smoothstep(.09, 0., abs(length(cf*vec2(1.,.5))*2. - ph*.9))*(1. - ph)*step(hr, uRain);
           col += (uHor*.4 + .12)*ring;
@@ -490,15 +578,7 @@ void main(){
   // the pointer is a small lamp: strong at night, faint by day
   vec2 lp = p - ptr; float lamp = exp(-dot(lp, lp)*34.)*uTouch;
   col += (col*1.5 + .012)*vec3(1.,.80,.50)*lamp*(.07 + .85*uNight);
-  if (uNight > .02 && p.y < H + .13) {
-    vec2 g = p*vec2(6., 8.) + vec2(uTime*.045, 0.), ci = floor(g);
-    for (int k = 0; k < 4; k++) {
-      vec2 cc = ci + vec2(float(k & 1), float(k >> 1)) - .5; float hf = h21(cc + 3.1);
-      vec2 r = g - (cc + .5 + .38*vec2(sin(uTime*.6 + hf*20.), cos(uTime*.45 + hf*13.)));
-      col += vec3(.95,.95,.38)*(exp(-dot(r, r)*420.) + .16*exp(-dot(r, r)*40.))*smoothstep(.1, 1., sin(uTime*1.3 + hf*40.))*smoothstep(H + .05, H - .03, (cc.y + .5)/8.)*uNight*(1. - uRain)*(1. - uSnow);
-    }
-  }
-  if (uRain > .01) {
+  if (uRain > .01 && uPlain < .5) {
     float ra = uWindX*(.08 + .35*uWind); vec2 rq = mat2(cos(ra), -sin(ra), sin(ra), cos(ra))*p; float acc = 0.;
     for (int l = 0; l < 3; l++) {
       float k = 1. + float(l)*.75; vec2 g = rq*vec2(42.*k, 2.2*k); g.y += uTime*(6. + k*2.); vec2 ci = floor(g), cf = fract(g);
@@ -507,13 +587,13 @@ void main(){
     }
     col = mix(col, vec3(.80,.85,.93)*(.4 + .6*uDay), min(acc*.30*min(1., uRain*1.6), .5));
   }
-  if (uSnow > .01) for (int l = 0; l < 3; l++) {
+  if (uSnow > .01 && uPlain < .5) for (int l = 0; l < 3; l++) {
     float k = 1. + float(l)*.8; vec2 g = p*9.*k; g.y += uTime*(.6/k + .2)*1.3; g.x += sin(uTime*.7 + g.y*.8)*.35 + uTime*uWindX*uWind*.4;
     vec2 ci = floor(g), cf = fract(g) - .5;
     float r = length(cf - (vec2(h21(ci + 1.), h21(ci + 2.)) - .5)*.6);
     col = mix(col, vec3(.95,.96,1.)*(.45 + .55*uDay), smoothstep(.09/k + .02, .0, r)*step(h21(ci + float(l)*3.3), uSnow*.8)*.9);
   }
-  col += vec3(.75,.8,1.)*uFlash*(.16 + .3*smoothstep(H, H + .4, p.y));
+  col += vec3(.75,.8,1.)*uFlash*(.16 + .3*smoothstep(H, H + .4, p.y))*(1. - .75*uPlain);
   col *= mix(uGround, 1., smoothstep(-.52, -.06, p.y));
   col *= uDim*(1. - .22*dot(uv - .5, uv - .5));
   col += (h21(gl_FragCoord.xy) - .5)*.014;             // hides banding in the night sky
@@ -538,7 +618,8 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
   let P = null, layers = [], text = null, wet = null, vao = null, dabVao = null, dabBuf = null;
   let W = 0, H = 0, asp = 1, cssW = 0, cssH = 0, quality = 1, lost = false, running = false, raf = 0;
   let last = 0, clock = 0, busyUntil = 0, slow = 0, seen = 0, refAt = 0, painted = false, dirty = true, frames = 0;
-  let live = null, goal = null, flash = 0, flashAt = 4, page = 0, pageGoal = 0, dim = 1, dimGoal = 1, ground = 0.36, scrollPx = 0;
+  let live = null, goal = null, flash = 0, flashAt = 4, page = 0, pageGoal = 0, dim = 1, dimGoal = 1, ground = 0.36, scrollPx = 0, broad = 0, broadGoal = 0;
+  let map = null, soft = null;                       // the broad strokes, and the small soft picture that colours them
   let times = {};
   const ptr = { x: 0.5, y: 0.5, on: 0, goal: 0, vx: 0, vy: 0 }, mouse = [0.5, 0.5], dabs = [];
 
@@ -551,7 +632,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }
     gl.linkProgram(p); return p;
   }
-  const SRC = { far: [VS_FULL, REF_FAR], bank: [VS_FULL, REF_BANK], mead: [VS_FULL, REF_MEADOW], ground: [VS_FULL, GROUND], stroke: [STROKE_VS, STROKE_FS], dab: [DAB_VS, STROKE_FS], wet: [VS_FULL, WET], flat: [VS_FULL, FLAT], wash: [VS_FULL, WASH], compose: [VS_FULL, COMPOSE] };
+  const SRC = { far: [VS_FULL, REF_FAR], bank: [VS_FULL, REF_BANK], mead: [VS_FULL, REF_MEADOW], ground: [VS_FULL, GROUND], stroke: [STROKE_VS, STROKE_FS], dab: [DAB_VS, STROKE_FS], wet: [VS_FULL, WET], flat: [VS_FULL, FLAT], wash: [VS_FULL, WASH], map: [MAP_VS, MAP_FS], mapg: [VS_FULL, MAP_GROUND], blur: [VS_FULL, BLUR], broad: [VS_FULL, BROAD], compose: [VS_FULL, COMPOSE] };
   function build() {
     const raw = Object.fromEntries(Object.entries(SRC).map(([k, s]) => [k, link(...s)]));
     return new Promise((res, rej) => {
@@ -760,18 +841,39 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     }
     dabs.length = 0;
   }
-  function compose() {
-    gl.disable(gl.BLEND); onto(null);
+  function broadStrokes() {
+    drop(map); map = tex(W, H); soft && soft.forEach(drop); soft = [0, 1].map(() => tex(Math.max(32, Math.round(W / 5)), Math.max(32, Math.round(H / 5))));
+    gl.bindTexture(gl.TEXTURE_2D, map.t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const cols = Math.max(4, Math.ceil(asp / 0.115)), n = cols * 46;
+    gl.disable(gl.BLEND); onto(map); use("mapg", { uDst: [W, H] }); quad();
+    use("map", { uAspW: asp, uN: n, uGrid: [cols, 46] }); gl.bindVertexArray(null); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  }
+  /* The whole picture into T. "plain" leaves out everything smaller than a broad stroke. */
+  function scene(T, plain, v) {
+    gl.disable(gl.BLEND); onto(T);
     [layers[0].tex, layers[1].tex, layers[2].tex, text ? text.tex : layers[0].tex, wet].forEach((T, i) => bind(i, T));
-    const s = page * page * (3 - 2 * page), nr = text ? [text.rect[0], text.rect[1] + scrollPx / cssH, text.rect[2], text.rect[3]] : [9, 9, 1, 1];
-    use("compose", { ...world(live), uRes: [W, H], uMouse: mouse, uTouch: ptr.on, uFar: 0, uBank: 1, uMead: 2, uName: 3, uWetT: 4, uFarR: layers[0].rect, uBankR: layers[1].rect, uMeadR: layers[2].rect, uNameR: nr, uNameOn: text ? 1 : 0, uBankT: tintOf(layers[1]), uMeadT: tintOf(layers[2]), uS: s, uDim: dim, uGround: ground });
-    quad(); frames++;
+    const s = v.page * v.page * (3 - 2 * v.page), nr = text ? [text.rect[0], text.rect[1] + v.px / cssH, text.rect[2], text.rect[3]] : [9, 9, 1, 1];
+    use("compose", { ...world(live), uPlain: plain, uRes: T ? [T.w, T.h] : [W, H], uMouse: mouse, uTouch: ptr.on, uFar: 0, uBank: 1, uMead: 2, uName: 3, uWetT: 4, uFarR: layers[0].rect, uBankR: layers[1].rect, uMeadR: layers[2].rect, uNameR: nr, uNameOn: text ? 1 : 0, uBankT: tintOf(layers[1]), uMeadT: tintOf(layers[2]), uS: s, uDim: v.dim, uGround: v.ground });
+    quad();
+  }
+  function compose() {
+    if (broad < 0.995) scene(null, 0, { page, px: scrollPx, dim, ground });
+    if (broad > 0.005) {
+      if (!map || map.w !== W || map.h !== H) broadStrokes();
+      scene(soft[0], 1, { page, px: scrollPx, dim: 1, ground: 0.8 });
+      const size = [soft[0].w, soft[0].h];
+      onto(soft[1]); bind(0, soft[0]); use("blur", { uRef: 0, uDst: size, uDir: [1, 0] }); quad();
+      onto(soft[0]); bind(0, soft[1]); use("blur", { uRef: 0, uDst: size, uDir: [0, 1] }); quad();
+      if (broad < 0.995) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+      onto(null); bind(0, map); bind(1, soft[0]); use("broad", { uMap: 0, uSoft: 1, uB: broad > 0.995 ? 1 : broad, uZen: live.zen, uHor: live.hor }); quad();
+    }
+    frames++;
   }
   function step(dt) {
     if (!still) clock += dt;                          // a still picture has no time: it only jumps to its new state
     const k = 1 - Math.exp(-dt / 0.55), near = (a, b, r) => a + (b - a) * (1 - Math.exp(-dt / r));
     for (const n of KEYS) { const v = goal[n]; if (Array.isArray(v)) for (let i = 0; i < 3; i++) live[n][i] += (v[i] - live[n][i]) * k; else live[n] += (v - live[n]) * k; }
-    page = near(page, pageGoal, 0.09); dim = near(dim, dimGoal, 0.25); ptr.on = near(ptr.on, ptr.goal, 0.2);
+    page = near(page, pageGoal, 0.09); dim = near(dim, dimGoal, 0.25); broad = near(broad, broadGoal, 0.14); ptr.on = near(ptr.on, ptr.goal, 0.2);
     mouse[0] = near(mouse[0], ptr.x, 0.16); mouse[1] = near(mouse[1], ptr.y, 0.05);
     if (goal.storm > 0.5 && !still) { if (clock > flashAt) { flash = 1; flashAt = clock + 4 + Math.random() * 8; } flash *= Math.exp(-dt / 0.16); } else flash = 0;
     layers.forEach((L) => { if (L.dawn && (L.dawn.t += dt / 0.4) >= 1) { const s = L.dawn.secs; L.dawn.t = 1; bake(L); begin(L, s, false); } advance(L, dt); }); if (text) advance(text, dt);
@@ -787,9 +889,9 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     raf = 0; if (!running || lost) return;
     const gap = now - last, busy = now < busyUntil || layers.some((L) => L.dawn || (L.run && !L.run.loop));
     if (still) { if (dirty) { dirty = false; step(60); } }
-    else if (busy || gap >= 31) {                     // thirty frames per second are enough for paint at rest
+    else if (busy || gap >= (broad > 0.99 ? 64 : 31)) { // thirty frames per second are enough for paint at rest, fifteen behind text
       if (last && busy && painted) { seen++; if (gap > 26) slow++; if (seen >= 50) { if (slow > 30 && quality > 0.55) { quality *= 0.82; const s = [W, H].map((v) => Math.round(v * 0.82)); [W, H] = s; canvas.width = W; canvas.height = H; } seen = slow = 0; } }
-      last = now; step(Math.min(0.05, gap / 1000 || 0.016));
+      last = now; step(Math.min(0.07, gap / 1000 || 0.016));
     }
     raf = requestAnimationFrame(frame);
   }
@@ -805,7 +907,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     layers = []; text = null; makeLayers(); const t2 = performance.now(); letter(); repaint(1); times = { link: Math.round(t1 - t0), plan: Math.round(t2 - t1), first: 0 }; running = !document.hidden && api.wanted; last = 0; compose(); times.first = Math.round(performance.now() - t2);
     if (running && !raf) raf = requestAnimationFrame(frame);
   }
-  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; P = null; layers = []; onLost(true); });
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; P = null; layers = []; map = soft = null; onLost(true); });
   canvas.addEventListener("webglcontextrestored", () => { lost = false; painted = false; start().then(() => onLost(false), () => {}); });
   new ResizeObserver(resized).observe(canvas);
   document.addEventListener("visibilitychange", () => api.run(api.wanted));
@@ -817,12 +919,12 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     /* how: "paint" lays new strokes over the picture, "keep" only moves the live values */
     sky(s, how) { goal = copy(s); if (!live) live = copy(s); if (how === "paint") { repaint(painted ? 0.62 : 1); wake(2600); } },
     name(o) { wanted = o; if (P) { letter(); if (text) { begin(text, 1.5, false); if (still) advance(text, 0, true); } dirty = true; } },
-    scroll(px, part, opts) { scrollPx = px; pageGoal = part; dimGoal = opts.dim; ground = opts.ground; wake(500); },
+    scroll(px, part, opts) { scrollPx = px; pageGoal = part; dimGoal = opts.dim; ground = opts.ground; broadGoal = opts.broad || 0; wake(500); },
     point(x, y, dx, dy) { ptr.x = x / cssW; ptr.y = 1 - y / cssH; if (!still) { ptr.vx += dx / cssH; ptr.vy -= dy / cssH; } ptr.goal = 1; wake(1400); },
     leave() { ptr.goal = 0; wake(500); },
     dab(x, y, dx, dy, c, fat = 1) { const n = Math.hypot(dx, dy) || 1; dabs.push({ x: (x - cssW / 2) / cssH, y: 0.5 - y / cssH, dx: dx / n, dy: -dy / n, c, l: 0.03 * fat * (0.8 + Math.random() * 0.5), w: 0.0085 * fat * (0.75 + Math.random() * 0.5) }); wake(1500); },
-    snapshot() { compose(); return new Promise((r) => canvas.toBlob(r, "image/png")); },
-    info: () => ({ W, H, quality, times, frames, painted, strokes: layers.reduce((s, L) => s + L.ink.n, 0) + (text ? text.ink.n : 0), textureMB: +([...layers.flatMap((L) => [L.tex, L.ref]), ...(text ? [text.tex, text.ref] : []), ...(wet ? [wet] : [])].reduce((s, T) => s + T.bytes, 0) / 1048576).toFixed(1), error: P ? gl.getError() : -1 }),
+    snapshot() { scene(null, 0, { page: 0, px: 0, dim: 1, ground: 0.8 }); dirty = true; return new Promise((r) => canvas.toBlob(r, "image/png")); },
+    info: () => ({ W, H, quality, broad: +broad.toFixed(3), times, frames, painted, strokes: layers.reduce((s, L) => s + L.ink.n, 0) + (text ? text.ink.n : 0), textureMB: +([...layers.flatMap((L) => [L.tex, L.ref]), ...(text ? [text.tex, text.ref] : []), ...(wet ? [wet] : []), ...(map ? [map, ...soft] : [])].reduce((s, T) => s + T.bytes, 0) / 1048576).toFixed(1), error: P ? gl.getError() : -1 }),
     /* one composite with a real GPU sync, for measurements */
     bench(n = 40) { const px = new Uint8Array(4), t = performance.now(); for (let i = 0; i < n; i++) { clock += 0.016; compose(); } gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return +((performance.now() - t) / n).toFixed(2); },
   };
