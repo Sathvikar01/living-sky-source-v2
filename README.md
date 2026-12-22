@@ -17,7 +17,7 @@ are committed, so a deployment needs no build step.
 ## Files
 
 - `src/data.js`: all content. Change text here.
-- `src/shell.html`: the document head, the top bar and the sky panel.
+- `src/shell.html`: the document head, the navigation and the sky panel.
 - `src/sky.js`: sun, moon, weather and colours. No DOM.
 - `src/gl.js`: the painter.
 - `src/app.js`: page behaviour and live data.
@@ -34,11 +34,22 @@ are committed, so a deployment needs no build step.
 4. A few new strokes land on the sky all the time, so the clouds move. When the light or the weather
    changes, new strokes cover the old picture.
 
-Behind text, the picture turns into broad calm strokes. Each one takes its colour from a small blurred copy of
-the scene, so every section has the colours of the live sky. There are no coloured panels.
+The visitor stands on the bank of a lake. Scrolling lifts the view into the open sky, and all sections are
+written on that sky. The last section comes back down to the grass. The painter keeps the open sky light by day
+(dark text) and dark by night (pale text). `write()` in `gl.js` and `pageColours()` in `sky.js` hold the same rule.
 
-The name is a fourth texture between the sky and the trees. The `h1` stays in the page for search engines,
-screen readers and browsers without WebGL2.
+Large headings are painted with strokes too. The real text stays in the page for search engines, screen readers
+and browsers without WebGL2.
+
+## What the visitor can do
+
+- Move the pointer: the sky, the lettering, the lake and the grass smear like wet paint. The trees and the
+  hills stay still. The grass gives off petals by day and fireflies by night.
+- Drag on the sky: this paints on it.
+- Drag the sun: this changes the time of day for the whole page.
+- Open the sky panel: choose a time and a weather, or save the painting.
+
+Type: Rakkas (headings) and Alegreya Sans (text). Both have the SIL Open Font License.
 
 Live data: approximate location from GeoJS and weather from Open-Meteo. The page asks for the exact
 location only when the visitor presses "Use exact location". Without a network it shows Bengaluru.

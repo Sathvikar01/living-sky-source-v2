@@ -21,7 +21,7 @@ precision highp float;
 uniform vec2 uRes; uniform float uTime; uniform vec2 uMouse;
 uniform vec3 uZen, uHor, uSunCol, uAmb, uFogCol;
 uniform vec2 uSun, uMoon;
-uniform float uSunVis, uSunGlow, uMoonVis, uMoonPhase, uNight, uDay, uCloud, uRain, uWet, uFog, uStorm, uFlash, uSnow, uWind, uWindX, uAsp;
+uniform float uSunVis, uSunGlow, uMoonVis, uMoonPhase, uNight, uDay, uCloud, uRain, uWet, uFog, uStorm, uFlash, uSnow, uWind, uWindX, uAsp, uInk;
 ` + NOISE + glsl`
 const mat2 MR = mat2(1.6,1.2,-1.2,1.6);
 float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<5;i++){ s+=a*vn(p); p=MR*p; a*=.5; } return s; }
@@ -67,6 +67,12 @@ vec4 clouds(vec2 p, float H, vec2 sp){
   return vec4(col, a*(.88 + .12*uCloud));
 }
 
+// the part of the sky that carries text: light behind dark ink, or dark behind pale paint
+vec3 write(vec3 c){
+  float l = lum(c); vec3 hue = c - l;
+  vec3 day = .665 + .285*l + hue*1.02, dark = l*.64 + .012 + hue*.92 + vec3(-.012, .004, .05)*uStorm;
+  return clamp(mix(dark, day, uInk), 0., 1.);
+}
 vec3 sky(vec2 p, float H, out float starMask){
   float h = max(p.y - H, 0.);
   float g = clamp(h/.62, 0., 1.);
@@ -96,8 +102,19 @@ vec3 sky(vec2 p, float H, out float starMask){
     vec3 mc = mix(vec3(.05,.07,.12) + c*.25, surf, lit);
     c = mix(c, mc, mdisc*uMoonVis);
   }
-  vec4 cl = clouds(p, H, sp);
+  // high up there is no land: wide currents of the two sky colours, calm enough to write on
+  float up = smoothstep(.40, .74, h);
+  if (up > 0.) {
+    vec2 q = p*vec2(.85, 1.9) + vec2(0., 3.); q += (vec2(fbm3(q*1.3 + 2.), fbm3(q*1.3 + 9.)) - .5)*1.5;
+    float n = fbm3(q*1.25 + uTime*.003), n2 = fbm3(q*2.1 + 31.);
+    vec3 cur = mix(uZen, uHor, smoothstep(.30, .70, n)*.86);
+    cur = mix(cur, uZen*.86 + uSunCol*uSunGlow*.05, smoothstep(.52, .74, n2)*.6);
+    cur = mix(cur, mix(uHor, uSunCol*uSunGlow*.35 + uHor*.35 + .42*uInk, .65), smoothstep(.50, .78, fbm3(q*vec2(1.1, 1.5) + 57.))*.8);
+    c = mix(c, cur, up*.92);
+  }
+  vec4 cl = clouds(p, H, sp); cl.a *= 1. - up*.35;
   c = mix(c, cl.rgb, cl.a);
+  if (h > .34) c = mix(c, write(c), smoothstep(.34, .60, h));
   starMask = (1. - cl.a)*(1. - mdisc*uMoonVis)*smoothstep(H + .02, H + .15, p.y);
   return c;
 }
@@ -261,7 +278,7 @@ layout(location=0) in vec4 aI;            // position in the layer, random, size
 uniform sampler2D uRef;
 uniform vec4 uRect;
 uniform vec2 uHead;                       // stroke counter: previous frame, this frame
-uniform float uFirst, uDur, uScale, uLoop;
+uniform float uFirst, uDur, uScale, uLoop, uLine;
 uniform int uKind;                        // 0 sky, 1 bank and trees, 2 meadow, 3 lettering
 uniform vec3 uInkA, uInkB;
 out vec2 vQ; out vec2 vUV;
@@ -293,6 +310,8 @@ void main(){
     if (uLoop > .5 && cls == 1 && m > .11) return;
     sz = SKY[cls];
     ang = (vn(p*vec2(2.1, 4.2) + 3.) - .5)*2.0 + (r2 - .5)*.35;
+    float up = smoothstep(.42, .72, p.y);
+    ang += up*(vn(p*vec2(1.5, 2.3) + 9.) - .5)*3.4; sz *= 1. + up*vec2(.55, .75);
     dir = vec2(cos(ang), sin(ang));
     // paint turns around the sun and the moon
     vec2 a = p - sunP(0., uAsp), b = p - moonP(0., uAsp);
@@ -340,12 +359,13 @@ void main(){
     col += (r2 - .5)*vec3(.05, .03, -.02)*(.2 + lum(col));
   } else {
     if (c.r < .5 || (cls == 2 && m < .10)) return;
-    sz = TEXTSZ[cls]*uRect.w*(.85 + .3*r2);
+    sz = TEXTSZ[cls]*uLine*(.85 + .3*r2);
     ang = .55 + (vn(p*9.) - .5)*1.3 + (r2 - .5)*.5; dir = vec2(cos(ang), sin(ang));
     if (dot(tang, dir) < 0.) tang = -tang;
     dir = normalize(mix(dir, tang, edge*.9) + 1e-4);
-    col = mix(uInkB, uInkA, smoothstep(.15, .8, uv.y)); jit = .12;
-    col += (r2 - .5)*vec3(.09, .02, -.08)*(.35 + lum(col));
+    // two pigments, never quite mixed
+    col = mix(uInkA, uInkB, clamp(smoothstep(.34, .72, vn(p/uLine*vec2(1.5, 2.6) + 5.))*.85 + (r2 - .5)*.5, 0., 1.)); jit = .2;
+    col += (r1 - .5)*vec3(.10, .05, .13)*(.45 + lum(col));
   }
   sz *= vec2(.8 + .4*r1, .82 + .36*r2);
   if (r2 > .5) dir = uKind == 2 ? dir : -dir;
@@ -422,109 +442,29 @@ precision highp float;
 uniform vec3 uC; out vec4 o;
 void main(){ o = vec4(uC, 1.); }`;
 
-/* ---------- broad strokes: the calm version of the picture, behind the text ----------
-   The map is painted once for each canvas size. For every pixel it keeps the centre of the
-   stroke that covers it (rg), the light on the bristles (b) and when the stroke lands (a). */
-const MAP_VS = glsl`#version 300 es
-precision highp float;
-uniform float uAspW, uN; uniform vec2 uGrid;
-out vec2 vQ; flat out vec4 vS; flat out vec3 vR;
-float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
-void main(){
-  float k = mod(float(gl_InstanceID)*389., uN), r1 = h11(k + 1.7), r2 = h11(k + 9.1), r3 = h11(k + 23.3), r4 = h11(k + 41.9);
-  vec2 cell = vec2(mod(k, uGrid.x), floor(k/uGrid.x));
-  vec2 p = ((cell + vec2(r1, r2)*1.1 - .05 + vec2(mod(cell.y, 2.)*.5 - .25, 0.))/uGrid*1.12 - .56)*vec2(uAspW, 1.);
-  float a = (.30*sin(p.x*2.3 + p.y*3.6 + .6) + .17*sin(p.x*4.9 - p.y*6.4))*mix(.55, 1.25, smoothstep(-.25, .35, p.y)) + (r3 - .5)*.24;
-  vec2 d = vec2(cos(a), sin(a)); if (r4 > .5) d = -d;
-  vec2 sz = vec2(mix(.085, .165, r2), mix(.017, .031, r3)), cn = vec2(gl_VertexID & 1, gl_VertexID >> 1)*2. - 1.;
-  vQ = vec2(cn.x, cn.y*1.25);
-  vec2 wp = p + d*cn.x*sz.x + vec2(-d.y, d.x)*vQ.y*sz.y;
-  gl_Position = vec4(wp/vec2(uAspW, 1.)*2., 0., 1.);
-  vec2 c = clamp(p/vec2(uAspW, 1.) + .5, .01, .99);
-  vS = vec4(c, clamp(r4*.42 + c.y*.56, .01, .99), (r1 - .5)*.5);
-  vR = vec3(r1, r2, d.x);
-}`;
-const MAP_FS = glsl`#version 300 es
-precision highp float;
-in vec2 vQ; flat in vec4 vS; flat in vec3 vR; out vec4 o;
-` + NOISE + glsl`
-void main(){
-  float s = vQ.x*.5 + .5, u = vQ.x, v = vQ.y - vS.w*(u*u - .33)*.5;
-  float w = sqrt(max(1. - pow(abs(u), 5.), 0.))*(1. - .16*s), ed = abs(v)/max(w, .04);
-  float y = v*9. + vR.x*61., b = vn(vec2(y, s*2.2 + vR.y*23.)), b2 = vn(vec2(y + .5, s*2.2 + vR.y*23.)), f = vn(vec2(y*3.1, s*5. + vR.x*9.));
-  // the brush runs dry at its end and at its sides
-  if (ed + (b - .5)*.30 + (f - .5)*.16 > .97 || smoothstep(.62, 1., s)*.85 > b*.75 + f*.5) discard;
-  float side = -sign(v)*sign(vR.z);
-  float light = (b - .5)*.13 + (f - .5)*.05 + (b2 - b)*.16*sign(vR.z) - side*ed*ed*ed*.05 + (vR.y - .5)*.07;
-  o = vec4(vS.xy, clamp(.5 + light, 0., 1.), vS.z);
-}`;
-/* what lies under the strokes: every pixel is its own centre */
-const MAP_GROUND = glsl`#version 300 es
-precision highp float;
-uniform vec2 uDst; out vec4 o;
-void main(){ vec2 u = gl_FragCoord.xy/uDst; o = vec4(u, .47, clamp(.30 + u.y*.56, 0., .99)); }`;
-const BLUR = glsl`#version 300 es
-precision highp float;
-uniform sampler2D uRef; uniform vec2 uDst, uDir; out vec4 o;
-void main(){
-  vec2 u = gl_FragCoord.xy/uDst, d = uDir/uDst; vec3 c = textureLod(uRef, u, 0.).rgb*.16;
-  c += (textureLod(uRef, u + d*1.4, 0.).rgb + textureLod(uRef, u - d*1.4, 0.).rgb)*.20;
-  c += (textureLod(uRef, u + d*3.3, 0.).rgb + textureLod(uRef, u - d*3.3, 0.).rgb)*.14;
-  c += (textureLod(uRef, u + d*5.4, 0.).rgb + textureLod(uRef, u - d*5.4, 0.).rgb)*.08;
-  o = vec4(c, 1.);
-}`;
-const BROAD = glsl`#version 300 es
-precision highp float;
-uniform sampler2D uMap, uSoft; uniform float uB; uniform vec3 uZen, uHor; out vec4 o;
-float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
-vec3 paint(vec4 m){
-  const vec3 Y = vec3(.2126, .7152, .0722);
-  vec3 c = textureLod(uSoft, m.rg, 0.).rgb;
-  c += (h21(floor(m.rg*255.)) - .5)*vec3(.050, .012, -.045)*(.3 + dot(c, vec3(.3333)));   // broken colour
-  float l = dot(c, Y), low = clamp((uHor.r - uHor.b)*1.7, 0., 1.);
-  // glaze: shadows lean to the top of the sky, lights to the horizon; leaves keep more of their green.
-  // when the sun is low the glaze is violet and ember
-  vec3 pig = mix(mix(uZen, vec3(.34, .20, .52), low*.75), mix(uHor, vec3(1., .47, .20), low*.62), smoothstep(.22, .74 + .1*low, l));
-  pig /= max(dot(pig, Y), .06);
-  c = mix(c, l*pig, .44 + .22*low - .30*smoothstep(.0, .12, c.g - max(c.r, c.b)));
-  // a stroke lands bright, near the colour of the picture, and then sinks into the ground
-  float sink = smoothstep(0., .38, uB*1.4 - m.a), k = mix(1./(1. + .35*l), 1.16/(1. + 2.55*l), sink);
-  float dark = 1. - smoothstep(.07, .22, dot(uZen, Y));  // a night sky is muted indigo, not royal blue
-  c += vec3(.055, .018, -.03)*low*(1. - smoothstep(.1, .45, l));   // low sun warms the ground
-  c += vec3(-.02, .012, .075)*dark*(1. - smoothstep(.02, .16, uZen.b - uZen.r));   // a storm leans to slate blue
-  return max(mix(vec3(l), c, mix(1.42, .74, dark)), 0.)*k*(.5 + m.b);   // white text must stay easy to read
-}
-void main(){
-  vec4 sum = vec4(0.);
-  for (int i = 0; i < 4; i++) {                        // four neighbours: soft edges between the strokes
-    vec4 m = texelFetch(uMap, min(ivec2(gl_FragCoord.xy) + ivec2(i & 1, i >> 1), textureSize(uMap, 0) - 1), 0);
-    if (m.a <= uB) sum += vec4(paint(m), 1.);
-  }
-  if (sum.a < .5) discard;
-  vec3 c = sum.rgb/sum.a + (h21(gl_FragCoord.xy) - .5)*.010;
-  o = vec4(clamp(c, 0., 1.)*sum.a*.25, sum.a*.25);
-}`;
-
 /* ---------- the composite: the only pass that runs on every frame ---------- */
 const COMPOSE = COMMON + glsl`
 out vec4 o;
 uniform sampler2D uFar, uBank, uMead, uName, uWetT;
 uniform vec4 uFarR, uBankR, uMeadR, uNameR;
-uniform float uS, uDim, uGround, uTouch, uNameOn, uPlain; uniform vec3 uBankT, uMeadT;
+uniform float uGround, uTouch, uNameOn; uniform vec3 uCam, uHold, uBankT, uMeadT;
 vec4 lay(sampler2D t, vec4 r, vec2 p){ return texture(t, clamp((p - r.xy)/r.zw, .0015, .9985)); }
 vec4 letters(vec2 p){ vec2 u = (p - uNameR.xy)/uNameR.zw; if (uNameOn < .5 || u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) return vec4(0.); return texture(uName, u); }
 void main(){
   vec2 uv = gl_FragCoord.xy/uRes, p = (gl_FragCoord.xy - .5*uRes)/uRes.y, ptr = (uMouse - .5)*vec2(uAsp, 1.);
-  float H = -.03 + uS*.30;
-  // only the sky and, a little, the water are wet: nothing solid moves under the pointer
-  vec2 d = texture(uWetT, uv).xy*(1. - uPlain); d *= min(1., .07/max(length(d), 1e-4));
-  float my = p.y - uS*.27, by = p.y - uS*.36;
+  float H = uCam.x;
+  // the sky, the name, the grass and the water are wet paint. The trees and the hills are dry.
+  vec2 d = texture(uWetT, uv).xy; d *= min(1., .07/max(length(d), 1e-4));
+  float my = p.y - uCam.y, by = p.y - uCam.z;
   float gust = sin(uTime*.9 + p.x*3.1) + .5*sin(uTime*1.7 + p.x*7.3);
   float hm = max(my + .47, 0.);
-  vec4 me = lay(uMead, uMeadR, vec2(p.x - gust*.07*uWind*hm*hm, my)); me.rgb *= uMeadT;
+  vec4 me = lay(uMead, uMeadR, vec2(p.x - gust*(.10 + .30*uWind)*hm*hm - d.x*min(.35 + hm*9., 1.35), my - d.y*.55)); me.rgb *= uMeadT;
   vec3 col = vec3(0.);
   if (me.a < .995) {
-    vec4 ba = lay(uBank, uBankR, vec2(p.x, by)); ba.rgb *= uBankT;
+    // only the ground of the bank moves: the weight is zero where the trunks stand
+    float bt = bankTop(p.x), gw = smoothstep(.004, .06, bt - by);
+    vec2 bp = vec2(p.x - d.x*gw, by - d.y*.6*gw); if (gw > 0.) bp.y = min(bp.y, max(by, bankTop(bp.x) - .012));
+    vec4 ba = lay(uBank, uBankR, bp); ba.rgb *= uBankT;
     if (ba.a < .995) {
       float line = H + (vn(vec2(p.x*30., 2.)) - .5)*.004;
       float h = p.y - line; vec2 at; float shade = 1.;
@@ -533,8 +473,10 @@ void main(){
         float open = smoothstep(.145, .25, h);          // above the hills
         at = vec2(p.x, h) + (vec2(.0022*sin(p.y*21. + uTime*.33), .0018*sin(p.x*17. - uTime*.27)) - d)*open;
         col = lay(uFar, uFarR, at).rgb;
-        vec4 le = letters(p); col = col*(1. - le.a) + le.rgb;
-        if (uNight > .01 && uPlain < .5) {
+        // the sun in the visitor's hand
+        if (uHold.z > .01) { float hr = length(p - uHold.xy); col = mix(col, uSunCol*1.2 + .1, smoothstep(.038, .031, hr)*uHold.z); col += uSunCol*exp(-hr*9.)*.45*uHold.z; }
+        vec4 le = letters(p - d); col = col*(1. - le.a) + le.rgb;
+        if (uNight > .01) {
           float clear = smoothstep(.02, .16, h)*smoothstep(.36, .16, lum(col))*(1. - le.a)*uNight;
           if (clear > .01) for (int l = 0; l < 2; l++) {
             vec2 g = (p - vec2(0., H))*(l == 0 ? 46. : 96.) + float(l)*13.7, ci = floor(g), cf = fract(g) - .5;
@@ -542,7 +484,7 @@ void main(){
             if (hs > (l == 0 ? .955 : .93)) {
               float r = length(cf - (vec2(h21(ci + 1.), h21(ci + 2.)) - .5)*.6);
               float tw = .6 + .4*sin(uTime*(1. + hs*2.5) + hs*60.);
-              col += vec3(1.,.94,.78)*(smoothstep(l == 0 ? .13 : .11, .0, r) + .25*exp(-r*r*30.)*(l == 0 ? 1. : 0.))*tw*clear*(l == 0 ? 1. : .6);
+              col += vec3(1.,.94,.78)*mix(1., .5, smoothstep(-.35, -.8, H))*(smoothstep(l == 0 ? .13 : .11, .0, r) + .25*exp(-r*r*30.)*(l == 0 ? 1. : 0.))*tw*clear*(l == 0 ? 1. : .6);
             }
           }
         }
@@ -550,10 +492,10 @@ void main(){
         float dp = -h;
         float rip = sin(dp*330./(1. + dp*7.) + uTime*1.2 + vn(vec2(p.x*8., dp*55.))*5.);
         float amp = (.0016 + .005*uWind)*(.35 + dp*9.);
-        at = vec2(p.x + rip*amp, dp*1.5 + .002 + rip*amp*.4) - vec2(d.x, -d.y)*.22*smoothstep(.02, .08, dp);
+        at = vec2(p.x + rip*amp, dp*1.5 + .002 + rip*amp*.4) - vec2(d.x, -d.y)*.6*smoothstep(.0, .05, dp);
         col = lay(uFar, uFarR, at).rgb;
         // the name leaves only a broken shimmer on the water
-        if (uPlain < .5) {
+        if (uNameOn > .5) {
           vec4 le = vec4(0.); float bx = (vn(vec2(p.x*26., dp*120. - uTime*.35)) - .5)*.05;
           for (int i = 0; i < 6; i++) { float f = float(i); le += letters(vec2(p.x + bx + rip*amp*(1. + f*.7) + (f - 2.5)*.004, line + dp*1.05 + .02 + f*.021)); }
           le *= smoothstep(.34, .72, vn(vec2(p.x*7., dp*150. + uTime*.5)))*exp(-dp*8.)*.048; col = col*(1. - le.a) + le.rgb;
@@ -563,10 +505,15 @@ void main(){
         float gl1 = vn(vec2(p.x*64. + 9.*vn(vec2(p.y*40., 3.)), p.y*390. + uTime*1.2))*(.55 + .6*vn(vec2(p.x*11. - uTime*.25, p.y*70.))); gl1 *= gl1; gl1 *= gl1*gl1;
         col += uSunCol*gl1*exp(-abs(p.x - sp.x)*6.)*uSunVis*(1. - uCloud*.7)*1.7;
         col += vec3(.86,.86,.88)*gl1*exp(-abs(p.x - mp.x)*8.)*uMoonVis*uNight*1.1;
-        if (uRain > .02 && uPlain < .5) {
-          vec2 rq = vec2(p.x*24., p.y*64.), ci = floor(rq), cf = fract(rq) - .5; float hr = h21(ci), ph = fract(uTime*.8 + hr*7.);
-          float ring = smoothstep(.09, 0., abs(length(cf*vec2(1.,.5))*2. - ph*.9))*(1. - ph)*step(hr, uRain);
-          col += (uHor*.4 + .12)*ring;
+        if (uRain > .02) {
+          // Each drop falls at its own place and time, so the rings never line up.
+          for (int l = 0; l < 2; l++) {
+            float k = float(l), ry = p.y*(58. + k*31.) + k*.4; vec2 rq = vec2(p.x*(17. + k*12.) + h21(vec2(floor(ry), 9. + k))*5., ry), ci = floor(rq), cf = fract(rq) - .5;
+            float t = uTime*(.7 + .3*k) + h21(ci + k*5.)*9., n = floor(t), ph = fract(t); vec2 id = ci + n*3.7 + k*11.;
+            float d = length((cf - (vec2(h21(id + 3.), h21(id + 7.)) - .5)*vec2(.5, .2))*vec2(1., .6))*2.;
+            float ring = smoothstep(.07, 0., abs(d - ph*mix(.22, .5, h21(id + 13.))))*(1. - ph)*step(h21(id), uRain*.55);
+            col += (uHor*.34 + .08)*ring;
+          }
         }
         col = mix(col, uFogCol, uFog*.5);
       }
@@ -577,8 +524,8 @@ void main(){
   col = col*(1. - me.a) + me.rgb;
   // the pointer is a small lamp: strong at night, faint by day
   vec2 lp = p - ptr; float lamp = exp(-dot(lp, lp)*34.)*uTouch;
-  col += (col*1.5 + .012)*vec3(1.,.80,.50)*lamp*(.07 + .85*uNight);
-  if (uRain > .01 && uPlain < .5) {
+  col += (col*1.5 + .012)*vec3(1.,.80,.50)*lamp*(.05 + .85*uNight);
+  if (uRain > .01) {
     float ra = uWindX*(.08 + .35*uWind); vec2 rq = mat2(cos(ra), -sin(ra), sin(ra), cos(ra))*p; float acc = 0.;
     for (int l = 0; l < 3; l++) {
       float k = 1. + float(l)*.75; vec2 g = rq*vec2(42.*k, 2.2*k); g.y += uTime*(6. + k*2.); vec2 ci = floor(g), cf = fract(g);
@@ -587,39 +534,71 @@ void main(){
     }
     col = mix(col, vec3(.80,.85,.93)*(.4 + .6*uDay), min(acc*.30*min(1., uRain*1.6), .5));
   }
-  if (uSnow > .01 && uPlain < .5) for (int l = 0; l < 3; l++) {
+  if (uSnow > .01) for (int l = 0; l < 3; l++) {
     float k = 1. + float(l)*.8; vec2 g = p*9.*k; g.y += uTime*(.6/k + .2)*1.3; g.x += sin(uTime*.7 + g.y*.8)*.35 + uTime*uWindX*uWind*.4;
     vec2 ci = floor(g), cf = fract(g) - .5;
     float r = length(cf - (vec2(h21(ci + 1.), h21(ci + 2.)) - .5)*.6);
     col = mix(col, vec3(.95,.96,1.)*(.45 + .55*uDay), smoothstep(.09/k + .02, .0, r)*step(h21(ci + float(l)*3.3), uSnow*.8)*.9);
   }
-  col += vec3(.75,.8,1.)*uFlash*(.16 + .3*smoothstep(H, H + .4, p.y))*(1. - .75*uPlain);
+  col += vec3(.75,.8,1.)*uFlash*(.16 + .3*smoothstep(H, H + .4, p.y));
   col *= mix(uGround, 1., smoothstep(-.52, -.06, p.y));
-  col *= uDim*(1. - .22*dot(uv - .5, uv - .5));
+  col *= 1. - .16*dot(uv - .5, uv - .5);
   col += (h21(gl_FragCoord.xy) - .5)*.014;             // hides banding in the night sky
   o = vec4(clamp(col, 0., 1.), 1.);
+}`;
+
+/* ---------- lettering in the open sky: it lies on the picture and smears with it ---------- */
+const WORD_VS = glsl`#version 300 es
+precision highp float;
+uniform vec4 uRect; uniform float uAspW; out vec2 vP;
+void main(){ vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); vP = uRect.xy - .075 + c*(uRect.zw + .15); gl_Position = vec4(vP/vec2(uAspW, 1.)*2., 0., 1.); }`;
+const WORD_FS = glsl`#version 300 es
+precision highp float;
+in vec2 vP; out vec4 o; uniform sampler2D uTex, uWetT; uniform vec4 uRect; uniform vec2 uPtr; uniform float uAspW, uLamp;
+void main(){
+  vec2 d = texture(uWetT, vP/vec2(uAspW, 1.) + .5).xy; d *= min(1., .07/max(length(d), 1e-4));
+  vec2 u = (vP - d - uRect.xy)/uRect.zw; if (u.x < 0. || u.y < 0. || u.x > 1. || u.y > 1.) discard;
+  o = texture(uTex, u); vec2 q = vP - uPtr; o.rgb *= 1. + exp(-dot(q, q)*34.)*uLamp;
+}`;
+
+/* ---------- what the pointer stirs up from the grass: petals by day, fireflies by night ---------- */
+const MOTE_VS = glsl`#version 300 es
+precision highp float;
+layout(location=0) in vec4 aM; layout(location=1) in vec4 aC; uniform float uAspW; out vec2 vQ; flat out vec4 vC;
+void main(){ vec2 c = (vec2(gl_VertexID & 1, gl_VertexID >> 1)*2. - 1.); vQ = c; vC = aC; float a = aM.w; vec2 q = c*aM.z;
+  gl_Position = vec4((aM.xy + vec2(q.x*cos(a) - q.y*sin(a), q.x*sin(a) + q.y*cos(a)))/vec2(uAspW, 1.)*2., 0., 1.); }`;
+const MOTE_FS = glsl`#version 300 es
+precision highp float;
+in vec2 vQ; flat in vec4 vC; uniform float uGlow; out vec4 o;
+void main(){
+  float r = length(vQ), petal = smoothstep(1., .82, length(vec2(vQ.x, vQ.y*(1.9 + .7*vQ.x))));
+  float fly = exp(-r*r*70.)*1.3 + exp(-r*r*9.)*.34*smoothstep(1., .5, r);
+  vec3 c = vC.rgb*(.84 + .3*vQ.x); float a = petal*vC.a;
+  o = mix(vec4(c*a, a), vec4(vec3(1., .86, .42)*fly*vC.a, 0.), uGlow);
 }`;
 
 /* ---------- runtime ---------- */
 // y0 and height of each layer in viewport heights, measured from the line that the layer moves with
 const LAYERS = [
-  { key: "far", kind: 0, y0: -0.02, h: 0.58, secs: 2.6 },
+  { key: "far", kind: 0, y0: -0.02, h: 1.56, secs: 2.6 },
   { key: "bank", kind: 1, y0: -0.42, h: 0.72, secs: 2.2 },
-  { key: "mead", kind: 2, y0: -0.6, h: 0.42, secs: 1.9 },
+  { key: "mead", kind: 2, y0: -0.72, h: 0.54, secs: 1.9 },
 ];
 const SIDE = 0.05, REF_PX = 420;
-const KEYS = ["zen", "hor", "sun", "amb", "fogc", "sunX", "sunY", "moonX", "moonY", "sunVis", "sunGlow", "moonVis", "moonPhase", "night", "day", "cloud", "rain", "wet", "fog", "storm", "snow", "wind", "windX"];
+const KEYS = ["zen", "hor", "sun", "amb", "fogc", "sunX", "sunY", "moonX", "moonY", "sunVis", "sunGlow", "moonVis", "moonPhase", "night", "day", "cloud", "rain", "wet", "fog", "storm", "snow", "wind", "windX", "ink"];
 const copy = (s) => Object.fromEntries(KEYS.map((k) => [k, Array.isArray(s[k]) ? s[k].slice() : s[k]]));
 
 export function createPainter(canvas, { still = false, small = false, onPainted = () => {}, onLost = () => {} } = {}) {
   const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: "low-power" });
   if (!gl) return null;
 
-  let P = null, layers = [], text = null, wet = null, vao = null, dabVao = null, dabBuf = null;
+  let P = null, layers = [], wet = null, vao = null, dabVao = null, dabBuf = null, moteVao = null, moteBuf = null;
   let W = 0, H = 0, asp = 1, cssW = 0, cssH = 0, quality = 1, lost = false, running = false, raf = 0;
   let last = 0, clock = 0, busyUntil = 0, slow = 0, seen = 0, refAt = 0, painted = false, dirty = true, frames = 0;
-  let live = null, goal = null, flash = 0, flashAt = 4, page = 0, pageGoal = 0, dim = 1, dimGoal = 1, ground = 0.36, scrollPx = 0, broad = 0, broadGoal = 0;
-  let map = null, soft = null;                       // the broad strokes, and the small soft picture that colours them
+  let live = null, goal = null, flash = 0, flashAt = 4, rise = 0, riseGoal = 0, ground = 0.36, groundGoal = 0.36, scrollPx = 0;
+  const words = new Map();                           // painted lettering, by key
+  const motes = []; let stir = 0;
+  const hold = { x: 0, y: 0, a: 0, goal: 0 };
   let times = {};
   const ptr = { x: 0.5, y: 0.5, on: 0, goal: 0, vx: 0, vy: 0 }, mouse = [0.5, 0.5], dabs = [];
 
@@ -632,7 +611,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }
     gl.linkProgram(p); return p;
   }
-  const SRC = { far: [VS_FULL, REF_FAR], bank: [VS_FULL, REF_BANK], mead: [VS_FULL, REF_MEADOW], ground: [VS_FULL, GROUND], stroke: [STROKE_VS, STROKE_FS], dab: [DAB_VS, STROKE_FS], wet: [VS_FULL, WET], flat: [VS_FULL, FLAT], wash: [VS_FULL, WASH], map: [MAP_VS, MAP_FS], mapg: [VS_FULL, MAP_GROUND], blur: [VS_FULL, BLUR], broad: [VS_FULL, BROAD], compose: [VS_FULL, COMPOSE] };
+  const SRC = { far: [VS_FULL, REF_FAR], bank: [VS_FULL, REF_BANK], mead: [VS_FULL, REF_MEADOW], ground: [VS_FULL, GROUND], stroke: [STROKE_VS, STROKE_FS], dab: [DAB_VS, STROKE_FS], wet: [VS_FULL, WET], flat: [VS_FULL, FLAT], wash: [VS_FULL, WASH], word: [WORD_VS, WORD_FS], mote: [MOTE_VS, MOTE_FS], compose: [VS_FULL, COMPOSE] };
   function build() {
     const raw = Object.fromEntries(Object.entries(SRC).map(([k, s]) => [k, link(...s)]));
     return new Promise((res, rej) => {
@@ -659,15 +638,15 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     else if (t === gl.FLOAT_VEC4) gl.uniform4fv(l, v); else gl.uniform1i(l, v);
   }
   const world = (s) => ({ uZen: s.zen, uHor: s.hor, uSunCol: s.sun, uAmb: s.amb, uFogCol: s.fogc, uSun: [s.sunX, s.sunY], uMoon: [s.moonX, s.moonY], uSunVis: s.sunVis, uSunGlow: s.sunGlow, uMoonVis: s.moonVis, uMoonPhase: s.moonPhase,
-    uNight: s.night, uDay: s.day, uCloud: s.cloud, uRain: s.rain, uWet: s.wet, uFog: s.fog, uStorm: s.storm, uSnow: s.snow, uWind: s.wind, uWindX: s.windX, uAsp: asp, uFlash: flash, uTime: clock });
-  function tex(w, h, float) {
+    uNight: s.night, uDay: s.day, uCloud: s.cloud, uRain: s.rain, uWet: s.wet, uFog: s.fog, uStorm: s.storm, uSnow: s.snow, uWind: s.wind, uWindX: s.windX, uInk: s.ink, uAsp: asp, uFlash: flash, uTime: clock });
+  function tex(w, h, form) {
     const t = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, float ? gl.RGBA16F : gl.RGBA8, w, h);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, form === "half" ? gl.RGBA16F : form === "mask" ? gl.R8 : gl.RGBA8, w, h);
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
     const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.clearColor(0, 0, 0, 0); if (ok) gl.clear(gl.COLOR_BUFFER_BIT);
-    return { t, f, w, h, ok, bytes: w * h * (float ? 8 : 4) };
+    return { t, f, w, h, ok, bytes: w * h * (form === "half" ? 8 : form === "mask" ? 1 : 4) };
   }
   const drop = (T) => { if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.f); } };
   const onto = (T) => { gl.bindFramebuffer(gl.FRAMEBUFFER, T ? T.f : null); gl.viewport(0, 0, T ? T.w : W, T ? T.h : H); };
@@ -697,7 +676,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = (i + R()) / nx, y = (j + R()) / ny, r2 = R(); put(b, x, y, R(), cls, r2, key(x, y, r2)); }
   }
   function plan(L, rect) {
-    const w = rect[2], h = rect[3], b = bag(90000);
+    const w = rect[2], h = rect[3], b = bag(110000);
     if (L.kind === 0) {
       const sx = goal.sunX * 0.45 + 0.5, sy = 0.1 + goal.sunY * 0.7;
       const key = (c) => (x, y) => c + R() * 0.5 + Math.min(1, Math.hypot(x - sx, (y - sy) * 0.6)) * 0.62;
@@ -708,8 +687,8 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     } else {
       const key = (c) => () => c + R() * 0.6, back = (y) => 2 + (1 - y) * 3 + R() * 0.12;
       scatter(b, 0, w, h, [0.04, 0.013], 2.4, key(0)); scatter(b, 1, w, h, [0.02, 0.0065], 2, key(1));
-      for (let i = w * (small ? 3600 : 4600); i > 0; i--) { const y = (0.02 + 0.215 * R()) / h; put(b, R(), y, R(), 2, R(), back(y)); }
-      for (let i = w * 46; i > 0; i--) { const y = (0.05 + 0.17 * R()) / h; put(b, R(), y, R(), 3, R(), back(y)); }
+      for (let i = w * (small ? 5200 : 7000); i > 0; i--) { const y = (0.02 + 0.335 * R()) / h; put(b, R(), y, R(), 2, R(), back(y)); }
+      for (let i = w * 60; i > 0; i--) { const y = (0.05 + 0.29 * R()) / h; put(b, R(), y, R(), 3, R(), back(y)); }
     }
     return b;
   }
@@ -749,7 +728,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
       const txt = L.kind === 3;
       // a thin wash under the first sky strokes: old paint must not stay in the gaps
       if (!L.kind && !r.loop && r.head < r.n * 0.5) { use("wash", { uRef: 0, uDst: [L.tex.w, L.tex.h], uA: all ? 1 : 1 - Math.exp(-9 * dt * r.rate / r.n) }); quad(); }
-      use("stroke", { ...world(goal), uRef: 0, uRect: L.rect, uHead: [r.prev, r.head], uFirst: a, uDur: r.dur, uScale: L.scale, uLoop: r.loop ? 1 : 0, uKind: L.kind, uMask: txt ? 1 : 0, uInkA: txt ? L.inkA : [0, 0, 0], uInkB: txt ? L.inkB : [0, 0, 0] });
+      use("stroke", { ...world(goal), uRef: 0, uRect: L.rect, uHead: [r.prev, r.head], uFirst: a, uDur: r.dur, uScale: L.scale, uLoop: r.loop ? 1 : 0, uLine: L.line || 1, uKind: L.kind, uMask: txt ? 1 : 0, uInkA: txt ? L.inkA : [0, 0, 0], uInkB: txt ? L.inkB : [0, 0, 0] });
       gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, r.ink.buf); gl.vertexAttribPointer(0, 4, gl.UNSIGNED_SHORT, true, 8, a * 8);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b - a);
     }
@@ -773,26 +752,36 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
       if (L.kind && painted && !still && L.lit) { if (L.dawn) bake(L); L.run = null; L.dawn = { t: 0, to: to.map((v, i) => Math.min(24, Math.max(0.04, v / L.lit[i]))), secs: L.secs * secs }; }
       else { L.lit = to; begin(L, L.secs * secs, false); }
     });
-    refAt = clock; if (text) begin(text, 1.5 * secs + 0.4, false);
-    if (still) { layers.forEach((L) => advance(L, 0, true)); if (text) advance(text, 0, true); }
+    refAt = clock;
+    if (still) layers.forEach((L) => advance(L, 0, true));
     dirty = true;
   }
 
-  /* ---------- lettering ---------- */
-  let wanted = null;
-  function letter() {
-    if (!P) return;
-    if (text) { drop(text.tex); drop(text.ref); gl.deleteBuffer(text.ink.buf); text = null; }
-    if (!wanted) return;
-    const { x, y, w, h, draw, inkA, inkB } = wanted, c = document.createElement("canvas"), k = Math.min(1, 1100 / w);
+  /* ---------- lettering ----------
+     Every painted word keeps its real text in the page. Here it gets a small texture of its own,
+     only while it is near the screen, and the strokes run along the line when it comes into view. */
+  function lay(o) {
+    const { w, h, line, draw, inkA, inkB } = o, c = document.createElement("canvas"), k = Math.min(1.5, 1500 / w);
     c.width = Math.ceil(w * k); c.height = Math.ceil(h * k);
     const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.scale(k, k); g.fillStyle = "#fff"; draw(g);
-    const rect = [(x - cssW / 2) / cssH, 0.5 - (y + h) / cssH, w / cssH, h / cssH], px = H * (small ? 1.25 : 1.1), rows = bag(20000), ar = w / h, key = (c) => (x) => c * 0.34 + x * 1.3 + R() * 0.12;
-    scatter(rows, 0, ar, 1, [0.12, 0.044], 6, key(0)); scatter(rows, 1, ar, 1, [0.08, 0.026], 4.4, key(1)); scatter(rows, 2, ar, 1, [0.046, 0.013], 4, key(2));
-    text = { kind: 3, rect, ink: seal(rows), scale: px, inkA, inkB, tex: tex(Math.round(rect[2] * px), Math.round(rect[3] * px)), ref: tex(c.width, c.height) };
-    gl.bindTexture(gl.TEXTURE_2D, text.ref.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    const px = H * (small ? 1.25 : 1.1), ar = w / line, ht = h / line, rows = bag(Math.ceil(ar * ht * 3000) + 64), n = Math.max(1, Math.round(ht));
+    const key = (c) => (x, y) => c * 0.3 + x * 1.2 + Math.floor((1 - y) * n) * 0.7 + R() * 0.12;
+    scatter(rows, 0, ar, ht, [0.12, 0.044], 5, key(0)); scatter(rows, 1, ar, ht, [0.08, 0.026], 3.6, key(1)); scatter(rows, 2, ar, ht, [0.046, 0.013], 3, key(2));
+    const T = { kind: 3, rect: [0, 0, w / cssH, h / cssH], line: line / cssH, ink: seal(rows), scale: px, inkA, inkB, tex: tex(Math.round((w / cssH) * px), Math.round((h / cssH) * px)), ref: tex(c.width, c.height, "mask") };
+    gl.bindTexture(gl.TEXTURE_2D, T.ref.t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RED, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    return T;
   }
+  function wipe(o) { if (o.T) { drop(o.T.tex); drop(o.T.ref); gl.deleteBuffer(o.T.ink.buf); o.T = null; } }
+  function spell(dt) {
+    for (const o of words.values()) {
+      const top = o.y - scrollPx, end = top + o.h;
+      if (!o.T && top < cssH * 0.97 && end > 0) { o.T = lay(o); begin(o.T, o.secs, false); wake(o.secs * 1600); }
+      else if (o.T && (top > cssH * 2 || end < -cssH)) wipe(o);
+      if (o.T) advance(o.T, dt, still);
+    }
+  }
+  const place = (o, px) => [(o.x - cssW / 2) / cssH, 0.5 - (o.y - px + o.h) / cssH, o.w / cssH, o.h / cssH];
 
   /* ---------- size ---------- */
   function size() {
@@ -807,7 +796,7 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     clearTimeout(sized);
     sized = setTimeout(() => {
       if (lost || !P || (Math.abs(canvas.clientWidth - cssW) < 2 && Math.abs(canvas.clientHeight - cssH) < 2)) return;
-      size(); makeLayers(); api.onResize && api.onResize(); letter(); repaint(0.35); dirty = true;
+      size(); makeLayers(); words.forEach(wipe); api.onResize && api.onResize(); repaint(0.35); dirty = true;
     }, 180);
   }
 
@@ -825,13 +814,13 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
   }
   function flushDabs() {
     if (!dabs.length) return;
-    const e = page * page * (3 - 2 * page), hor = -0.03 + e * 0.3;
+    const [hor, mead] = cam(rise);
     for (const L of [layers[0], layers[2]]) {
       const rows = [];
       for (const d of dabs) {
-        const sky = d.y > hor - 0.16, water = sky && d.y < hor;
+        const sky = d.y > hor - 0.19, water = sky && d.y < hor;
         if ((L.kind === 0) !== sky) continue;
-        rows.push(d.x, sky ? (water ? (hor - d.y) * 1.5 : d.y - hor) : d.y - e * 0.27, d.dx, water ? -d.dy : d.dy, ...d.c, Math.random(), d.l, d.w);
+        rows.push(d.x, sky ? (water ? (hor - d.y) * 1.5 : d.y - hor) : d.y - mead, d.dx, water ? -d.dy : d.dy, ...d.c, Math.random(), d.l, d.w);
       }
       if (!rows.length) continue;
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); onto(L.tex);
@@ -841,55 +830,69 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     }
     dabs.length = 0;
   }
-  function broadStrokes() {
-    drop(map); map = tex(W, H); soft && soft.forEach(drop); soft = [0, 1].map(() => tex(Math.max(32, Math.round(W / 5)), Math.max(32, Math.round(H / 5))));
-    gl.bindTexture(gl.TEXTURE_2D, map.t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    const cols = Math.max(4, Math.ceil(asp / 0.115)), n = cols * 46;
-    gl.disable(gl.BLEND); onto(map); use("mapg", { uDst: [W, H] }); quad();
-    use("map", { uAspW: asp, uN: n, uGrid: [cols, 46] }); gl.bindVertexArray(null); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
-  }
-  /* The whole picture into T. "plain" leaves out everything smaller than a broad stroke. */
-  function scene(T, plain, v) {
-    gl.disable(gl.BLEND); onto(T);
-    [layers[0].tex, layers[1].tex, layers[2].tex, text ? text.tex : layers[0].tex, wet].forEach((T, i) => bind(i, T));
-    const s = v.page * v.page * (3 - 2 * v.page), nr = text ? [text.rect[0], text.rect[1] + v.px / cssH, text.rect[2], text.rect[3]] : [9, 9, 1, 1];
-    use("compose", { ...world(live), uPlain: plain, uRes: T ? [T.w, T.h] : [W, H], uMouse: mouse, uTouch: ptr.on, uFar: 0, uBank: 1, uMead: 2, uName: 3, uWetT: 4, uFarR: layers[0].rect, uBankR: layers[1].rect, uMeadR: layers[2].rect, uNameR: nr, uNameOn: text ? 1 : 0, uBankT: tintOf(layers[1]), uMeadT: tintOf(layers[2]), uS: s, uDim: v.dim, uGround: v.ground });
-    quad();
-  }
-  function compose() {
-    if (broad < 0.995) scene(null, 0, { page, px: scrollPx, dim, ground });
-    if (broad > 0.005) {
-      if (!map || map.w !== W || map.h !== H) broadStrokes();
-      scene(soft[0], 1, { page, px: scrollPx, dim: 1, ground: 0.8 });
-      const size = [soft[0].w, soft[0].h];
-      onto(soft[1]); bind(0, soft[0]); use("blur", { uRef: 0, uDst: size, uDir: [1, 0] }); quad();
-      onto(soft[0]); bind(0, soft[1]); use("blur", { uRef: 0, uDst: size, uDir: [0, 1] }); quad();
-      if (broad < 0.995) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
-      onto(null); bind(0, map); bind(1, soft[0]); use("broad", { uMap: 0, uSoft: 1, uB: broad > 0.995 ? 1 : broad, uZen: live.zen, uHor: live.hor }); quad();
+  /* horizon, meadow and bank for a height above the ground: 0 stands on the bank, 1 is up in the sky */
+  const cam = (v) => [-0.03 - v * 0.95, -v * 1.2, -v * 1.05];
+  function compose(v = { rise, px: scrollPx, ground, all: true }) {
+    gl.disable(gl.BLEND); onto(null);
+    let name = null; for (const o of words.values()) if (o.behind && o.T) { const y = o.y - v.px; if (y < cssH && y + o.h > 0) name = o; }
+    [layers[0].tex, layers[1].tex, layers[2].tex, name ? name.T.tex : layers[0].tex, wet].forEach((T, i) => bind(i, T));
+    use("compose", { ...world(live), uRes: [W, H], uMouse: mouse, uTouch: ptr.on, uFar: 0, uBank: 1, uMead: 2, uName: 3, uWetT: 4, uFarR: layers[0].rect, uBankR: layers[1].rect, uMeadR: layers[2].rect, uNameR: name ? place(name, v.px) : [9, 9, 1, 1], uNameOn: name ? 1 : 0, uBankT: tintOf(layers[1]), uMeadT: tintOf(layers[2]), uCam: cam(v.rise), uHold: [hold.x, hold.y, hold.a], uGround: v.ground });
+    quad(); frames++;
+    if (!v.all) return;
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(null);
+    for (const o of words.values()) {
+      const y = o.y - scrollPx; if (o.behind || !o.T || y > cssH * 1.08 || y + o.h < -cssH * 0.08) continue;
+      bind(0, o.T.tex); bind(1, wet); use("word", { uTex: 0, uWetT: 1, uRect: place(o, scrollPx), uAspW: asp, uPtr: [(mouse[0] - 0.5) * asp, mouse[1] - 0.5], uLamp: ptr.on * live.night * 0.5 * (1 - live.ink) });
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
-    frames++;
+    if (motes.length) {
+      const rows = new Float32Array(motes.length * 8), glow = live.night > 0.35 ? 1 : 0;
+      motes.forEach((m, i) => rows.set([m.x, m.y, m.r, m.a, m.c[0], m.c[1], m.c[2], m.o], i * 8));
+      use("mote", { uAspW: asp, uGlow: glow }); gl.bindVertexArray(moteVao); gl.bindBuffer(gl.ARRAY_BUFFER, moteBuf); gl.bufferData(gl.ARRAY_BUFFER, rows, gl.STREAM_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, motes.length);
+    }
+  }
+  /* the pointer brushes through the grass */
+  function disturb(px, py, dx, dy) {
+    const x = (px - cssW / 2) / cssH, y = 0.5 - py / cssH, [, mead, bank] = cam(rise);
+    if (still || y > bank - 0.2 || y < mead - 0.7) return;
+    stir += Math.hypot(dx, dy); const night = live.night > 0.35, every = night ? 90 : 46;
+    while (stir > every) {
+      stir -= every; if (motes.length > 34) continue;
+      const k = R(), col = k < 0.55 ? [0.93, 0.27, 0.12] : k < 0.8 ? [0.99, 0.77, 0.27] : [0.98, 0.95, 0.9], lit = live.amb.map((v) => 0.35 + v * 0.7);
+      motes.push({ x: x + (R() - 0.5) * 0.06, y: y + R() * 0.02, vx: (dx / cssH) * 2.2 + (R() - 0.5) * 0.1, vy: night ? 0.02 + R() * 0.03 : 0.12 + R() * 0.16, r: night ? 0.018 + R() * 0.012 : 0.006 + R() * 0.004, a: R() * 6, s: R() * 60, t: 0, life: night ? 3.5 + R() * 3 : 2 + R() * 1.6, o: 0, c: col.map((v, i) => v * lit[i]), night });
+    }
+    wake(4200);
+  }
+  function drift(dt) {
+    for (let i = motes.length - 1; i >= 0; i--) {
+      const m = motes[i]; m.t += dt; if (m.t > m.life) { motes.splice(i, 1); continue; }
+      const drag = Math.exp(-dt * (m.night ? 1.2 : 1.9)); m.vx = m.vx * drag + live.windX * live.wind * 0.12 * dt; m.vy *= drag; if (!m.night) m.vy -= 0.085 * dt;
+      m.x += (m.vx + Math.sin(m.t * 1.7 + m.s) * (m.night ? 0.022 : 0.05)) * dt; m.y += (m.vy + Math.cos(m.t * 1.3 + m.s * 2) * 0.016 + (m.night ? 0.02 : 0)) * dt; m.a += (m.night ? 0 : 2.6 * Math.sin(m.t * 2 + m.s)) * dt;
+      const e = Math.min(1, m.t / 0.35, (m.life - m.t) / 0.8); m.o = m.night ? e * (0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(m.t * 2.6 + m.s), 2)) : e;
+    }
   }
   function step(dt) {
     if (!still) clock += dt;                          // a still picture has no time: it only jumps to its new state
     const k = 1 - Math.exp(-dt / 0.55), near = (a, b, r) => a + (b - a) * (1 - Math.exp(-dt / r));
     for (const n of KEYS) { const v = goal[n]; if (Array.isArray(v)) for (let i = 0; i < 3; i++) live[n][i] += (v[i] - live[n][i]) * k; else live[n] += (v - live[n]) * k; }
-    page = near(page, pageGoal, 0.09); dim = near(dim, dimGoal, 0.25); broad = near(broad, broadGoal, 0.14); ptr.on = near(ptr.on, ptr.goal, 0.2);
+    rise = near(rise, riseGoal, still ? 0.001 : 0.11); ground = near(ground, groundGoal, 0.2); hold.a = near(hold.a, hold.goal, hold.goal ? 0.06 : 0.5); ptr.on = near(ptr.on, ptr.goal, 0.2);
     mouse[0] = near(mouse[0], ptr.x, 0.16); mouse[1] = near(mouse[1], ptr.y, 0.05);
     if (goal.storm > 0.5 && !still) { if (clock > flashAt) { flash = 1; flashAt = clock + 4 + Math.random() * 8; } flash *= Math.exp(-dt / 0.16); } else flash = 0;
-    layers.forEach((L) => { if (L.dawn && (L.dawn.t += dt / 0.4) >= 1) { const s = L.dawn.secs; L.dawn.t = 1; bake(L); begin(L, s, false); } advance(L, dt); }); if (text) advance(text, dt);
+    layers.forEach((L) => { if (L.dawn && (L.dawn.t += dt / 0.4) >= 1) { const s = L.dawn.secs; L.dawn.t = 1; bake(L); begin(L, s, false); } advance(L, dt); }); spell(dt);
     if (!painted && !layers.some((L) => L.run || L.dawn)) { painted = true; onPainted(); }
     const sky = layers[0];
     if (painted && !still) {
       if (!sky.run) begin(sky, 30, true);
       if (sky.run.loop && clock - refAt > 2.5) { refAt = clock; reference(sky, goal); }
     }
-    flushDabs(); wetPaint(dt); compose();
+    flushDabs(); wetPaint(dt); drift(dt); compose();
   }
   function frame(now) {
     raf = 0; if (!running || lost) return;
     const gap = now - last, busy = now < busyUntil || layers.some((L) => L.dawn || (L.run && !L.run.loop));
     if (still) { if (dirty) { dirty = false; step(60); } }
-    else if (busy || gap >= (broad > 0.99 ? 64 : 31)) { // thirty frames per second are enough for paint at rest, fifteen behind text
+    else if (busy || gap >= 31) { // thirty frames per second are enough for paint at rest
       if (last && busy && painted) { seen++; if (gap > 26) slow++; if (seen >= 50) { if (slow > 30 && quality > 0.55) { quality *= 0.82; const s = [W, H].map((v) => Math.round(v * 0.82)); [W, H] = s; canvas.width = W; canvas.height = H; } seen = slow = 0; } }
       last = now; step(Math.min(0.07, gap / 1000 || 0.016));
     }
@@ -902,12 +905,14 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     vao = gl.createVertexArray(); gl.bindVertexArray(vao); gl.enableVertexAttribArray(0); gl.vertexAttribDivisor(0, 1);
     dabVao = gl.createVertexArray(); dabBuf = gl.createBuffer(); gl.bindVertexArray(dabVao); gl.bindBuffer(gl.ARRAY_BUFFER, dabBuf);
     [[4, 0], [4, 16], [2, 32]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); gl.vertexAttribDivisor(i, 1); });
+    moteVao = gl.createVertexArray(); moteBuf = gl.createBuffer(); gl.bindVertexArray(moteVao); gl.bindBuffer(gl.ARRAY_BUFFER, moteBuf);
+    [0, 1].forEach((i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(i, 1); });
     gl.bindVertexArray(null);
-    wet = tex(128, 72, true); if (!wet.ok) { drop(wet); wet = { ...tex(2, 2), ok: false }; }
-    layers = []; text = null; makeLayers(); const t2 = performance.now(); letter(); repaint(1); times = { link: Math.round(t1 - t0), plan: Math.round(t2 - t1), first: 0 }; running = !document.hidden && api.wanted; last = 0; compose(); times.first = Math.round(performance.now() - t2);
+    wet = tex(128, 72, "half"); if (!wet.ok) { drop(wet); wet = { ...tex(2, 2), ok: false }; }
+    layers = []; words.forEach((o) => { o.T = null; }); makeLayers(); const t2 = performance.now(); repaint(1); times = { link: Math.round(t1 - t0), plan: Math.round(t2 - t1), first: 0 }; running = !document.hidden && api.wanted; last = 0; compose(); times.first = Math.round(performance.now() - t2);
     if (running && !raf) raf = requestAnimationFrame(frame);
   }
-  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; P = null; layers = []; map = soft = null; onLost(true); });
+  canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); lost = true; P = null; layers = []; motes.length = 0; onLost(true); });
   canvas.addEventListener("webglcontextrestored", () => { lost = false; painted = false; start().then(() => onLost(false), () => {}); });
   new ResizeObserver(resized).observe(canvas);
   document.addEventListener("visibilitychange", () => api.run(api.wanted));
@@ -917,14 +922,29 @@ export function createPainter(canvas, { still = false, small = false, onPainted 
     ready(first) { goal = copy(first); live = copy(first); return start(); },
     run(on) { api.wanted = on; const go = on && !document.hidden && !!P && !lost; if (go && !raf) { last = 0; raf = requestAnimationFrame(frame); } running = go; dirty = true; },
     /* how: "paint" lays new strokes over the picture, "keep" only moves the live values */
-    sky(s, how) { goal = copy(s); if (!live) live = copy(s); if (how === "paint") { repaint(painted ? 0.62 : 1); wake(2600); } },
-    name(o) { wanted = o; if (P) { letter(); if (text) { begin(text, 1.5, false); if (still) advance(text, 0, true); } dirty = true; } },
-    scroll(px, part, opts) { scrollPx = px; pageGoal = part; dimGoal = opts.dim; ground = opts.ground; broadGoal = opts.broad || 0; wake(500); },
-    point(x, y, dx, dy) { ptr.x = x / cssW; ptr.y = 1 - y / cssH; if (!still) { ptr.vx += dx / cssH; ptr.vy -= dy / cssH; } ptr.goal = 1; wake(1400); },
+    sky(s, how, pace = 1) { goal = copy(s); if (!live) live = copy(s); if (how === "paint") { repaint((painted ? 0.62 : 1) * pace); wake(2600); } },
+    /* All painted lettering of the page. The same key with the same shape keeps its paint. */
+    words(list) {
+      const keep = new Set(list.map((o) => o.key));
+      for (const [k, o] of words) if (!keep.has(k)) { wipe(o); words.delete(k); }
+      for (const n of list) {
+        const o = words.get(n.key);
+        if (!o) { words.set(n.key, { ...n, T: null }); continue; }
+        const shape = Math.abs(o.w - n.w) > 1 || Math.abs(o.h - n.h) > 1 || o.text !== n.text, ink = String(o.inkA) !== String(n.inkA);
+        if (shape && P) wipe(o); Object.assign(o, n);
+        if (ink && o.T) { o.T.inkA = n.inkA; o.T.inkB = n.inkB; begin(o.T, 1, false); }
+      }
+      wake(600);
+    },
+    scroll(px, up, dark) { scrollPx = px; riseGoal = up; groundGoal = dark; wake(700); },
+    /* the sun follows the hand at once; the painting follows a moment later */
+    hold(x, y, on) { if (on) { hold.x = (x - cssW / 2) / cssH; hold.y = 0.5 - y / cssH; } hold.goal = on ? 1 : 0; wake(1600); },
+    sunAt: (s) => ({ x: cssW / 2 + s.sunX * asp * 0.5 * cssH, y: (0.5 - (cam(0)[0] + 0.045 + s.sunY * 0.42)) * cssH }),
+    point(x, y, dx, dy) { ptr.x = x / cssW; ptr.y = 1 - y / cssH; if (!still) { ptr.vx += dx / cssH; ptr.vy -= dy / cssH; } ptr.goal = 1; if (live && P) disturb(x, y, dx, dy); wake(1400); },
     leave() { ptr.goal = 0; wake(500); },
     dab(x, y, dx, dy, c, fat = 1) { const n = Math.hypot(dx, dy) || 1; dabs.push({ x: (x - cssW / 2) / cssH, y: 0.5 - y / cssH, dx: dx / n, dy: -dy / n, c, l: 0.03 * fat * (0.8 + Math.random() * 0.5), w: 0.0085 * fat * (0.75 + Math.random() * 0.5) }); wake(1500); },
-    snapshot() { scene(null, 0, { page: 0, px: 0, dim: 1, ground: 0.8 }); dirty = true; return new Promise((r) => canvas.toBlob(r, "image/png")); },
-    info: () => ({ W, H, quality, broad: +broad.toFixed(3), times, frames, painted, strokes: layers.reduce((s, L) => s + L.ink.n, 0) + (text ? text.ink.n : 0), textureMB: +([...layers.flatMap((L) => [L.tex, L.ref]), ...(text ? [text.tex, text.ref] : []), ...(wet ? [wet] : []), ...(map ? [map, ...soft] : [])].reduce((s, T) => s + T.bytes, 0) / 1048576).toFixed(1), error: P ? gl.getError() : -1 }),
+    snapshot() { compose({ rise: 0, px: 0, ground: 0.8 }); dirty = true; return new Promise((r) => canvas.toBlob(r, "image/png")); },
+    info: () => ({ W, H, quality, rise: +rise.toFixed(3), motes: motes.length, words: [...words.values()].filter((o) => o.T).length, times, frames, painted, strokes: layers.reduce((s, L) => s + L.ink.n, 0) + [...words.values()].reduce((s, o) => s + (o.T ? o.T.ink.n : 0), 0), textureMB: +([...layers.flatMap((L) => [L.tex, L.ref]), ...[...words.values()].flatMap((o) => (o.T ? [o.T.tex, o.T.ref] : [])), ...(wet ? [wet] : [])].reduce((s, T) => s + T.bytes, 0) / 1048576).toFixed(1), error: P ? gl.getError() : -1 }),
     /* one composite with a real GPU sync, for measurements */
     bench(n = 40) { const px = new Uint8Array(4), t = performance.now(); for (let i = 0; i < n; i++) { clock += 0.016; compose(); } gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return +((performance.now() - t) / n).toFixed(2); },
   };

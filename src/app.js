@@ -20,28 +20,40 @@ let sky = now(), painter = null, colours = null;
 function tint() {
   colours = pageColours(sky);
   const set = (k, c) => root.style.setProperty(k, css(c));
-  set("--sheet", colours.sheet); set("--light", colours.light); set("--name", colours.name);
+  set("--sheet", colours.sheet); set("--light", colours.light); set("--read", colours.read);
   set("--zen", sky.zen); set("--hor", sky.hor); set("--land", [0.13, 0.2, 0.1].map((v, i) => v * (0.35 + 0.65 * sky.amb[i])));
   D.querySelector('meta[name="theme-color"]').content = css(colours.sheet);
 }
 tint();
 
-/* ---------- the name, painted in the sky ---------- */
-const h1 = $("name");
-function letterSpec() {
-  const r = h1.getBoundingClientRect(), cs = getComputedStyle(h1), size = parseFloat(cs.fontSize), px = size * 0.12, py = size * 0.06;
-  const pale = luminance(colours.name) > 0.4, a = colours.name;
+/* ---------- lettering: the painter writes these words, the page keeps their text ---------- */
+const lettered = [...D.querySelectorAll(FINE ? ".paint" : ".behind")];
+/* the lines of a text as the browser has broken them: [text, left, top] */
+function linesOf(el) {
+  const out = [], range = D.createRange(), node = el.firstChild, t = node.data; let cur = null;
+  for (const m of t.matchAll(/[^\s-]+-?|-/g)) {
+    range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length); const r = range.getClientRects()[0]; if (!r) continue;
+    if (!cur || Math.abs(r.top - cur.top) > r.height * 0.4) out.push(cur = { from: m.index, to: 0, left: r.left, top: r.top });
+    cur.to = m.index + m[0].length;
+  }
+  return out.map((l) => ({ ...l, text: t.slice(l.from, l.to) }));
+}
+function wordSpec(el, i) {
+  const r = el.getBoundingClientRect(), cs = getComputedStyle(el), size = parseFloat(cs.fontSize), line = parseFloat(cs.lineHeight) || size, pad = size * 0.16, behind = el.classList.contains("behind");
+  if (!r.width || !el.firstChild) return null;
+  const a = colours.read, pale = luminance(a) > 0.4, lines = linesOf(el), left = r.left - pad, top = r.top - pad;
+  const inkB = pale ? mix3(a, sky.night > 0.6 ? [1, 0.7, 0.32] : [1, 0.82, 0.5], 0.55) : mix3(a, [0.62, 0.08, 0.2], 0.5);
   return {
-    x: r.left - px, y: r.top + scrollY - py, w: r.width + px * 2, h: r.height + py * 2,
-    inkA: a, inkB: pale ? mix3(a, sky.night > 0.6 ? [1, 0.72, 0.34] : [1, 0.86, 0.6], 0.5) : mix3(a, [0.42, 0.1, 0.2], 0.4),
+    key: el.id || "w" + i, text: el.textContent, behind, inkA: a, inkB, secs: behind ? 1.5 : 0.9, line,
+    x: left, y: top + scrollY, w: r.width + pad * 2, h: r.height + pad * 2,
     draw(g) {
       g.font = `400 ${size}px ${cs.fontFamily}`; g.textBaseline = "alphabetic"; g.fontKerning = "normal";
-      const m = g.measureText(h1.textContent), up = m.fontBoundingBoxAscent, dn = m.fontBoundingBoxDescent;
-      g.fillText(h1.textContent, px, py + (r.height - up - dn) / 2 + up);
+      for (const l of lines) g.fillText(l.text, l.left - left, l.top - top + g.measureText(l.text).fontBoundingBoxAscent);
     },
   };
 }
-const letter = () => painter && painter.name(letterSpec());
+const letter = () => { if (painter) painter.words(lettered.map(wordSpec).filter(Boolean)); };
+let again = 0; const relay = () => { if (!again) again = requestAnimationFrame(() => { again = 0; letter(); }); };
 
 /* ---------- readout ---------- */
 const greeting = (h) => (h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : h >= 17 && h < 22 ? "Good evening" : "Still up?");
@@ -69,7 +81,7 @@ function readout() {
   $("p-live").disabled = !chosen;
   const h = +live.slice(0, 2), w = c ? CLAUSE[wmo(c.weather_code)[0]] : "", hi = greeting(h);
   put("greet", chosen ? "You picked this sky." : w ? (hi.endsWith("?") ? `${hi} ${w[0].toUpperCase()}${w.slice(1)}.` : `${hi}, ${w}.`) : hi.endsWith("?") ? hi : hi + ".");
-  put("h-contact", FAREWELL[sky.phase]);
+  if ($("h-contact").textContent !== FAREWELL[sky.phase]) { put("h-contact", FAREWELL[sky.phase]); letter(); }
   const k = sky.phase + sky.condKey; if (k !== glyph) { glyph = k; $("r-sky").innerHTML = skyGlyph(sky.phase, sky.condKey); }
 }
 /* the track of the time slider is the sky of this day, hour by hour */
@@ -85,8 +97,8 @@ function change(force) {
   sky = now();
   const far = Math.abs(sky.el - paintedSky.el) > 0.8 || ["cloud", "rain", "fog", "snow", "storm"].some((k) => Math.abs(sky[k] - paintedSky[k]) > 0.08);
   if (force || far) {
-    paintedSky = sky; const before = colours.name; tint();
-    if (painter) { painter.sky(sky, "paint"); if (Math.abs(luminance(before) - luminance(colours.name)) > 0.2) letter(); }
+    paintedSky = sky; const before = colours.read; tint(); setOrb();
+    if (painter) { painter.sky(sky, "paint", grab ? 0.35 : 1); if (before !== colours.read && Math.abs(luminance(before) - luminance(colours.read)) > 0.2) letter(); }
   } else if (painter) painter.sky(sky, "keep");
   readout();
 }
@@ -133,29 +145,51 @@ setInterval(() => { if (!D.hidden) change(false); }, 20000);
 D.addEventListener("visibilitychange", () => { if (!D.hidden) change(false); });
 readout(); dayTrack();
 
-/* ---------- scrolling ---------- */
+/* ---------- scrolling: the view rises from the bank into the open sky, and lands again at Contact ---------- */
 let queued = false; const last = $("contact"), swing = (v) => v * v * (3 - 2 * v);
 function scrolled() {
-  queued = false; if (!painter) return;
-  const y = scrollY, vh = innerHeight, max = Math.max(1, root.scrollHeight - vh), out = clamp(y / (vh * 0.8), 0, 1);
-  // broad, calm strokes cover the picture while there is text to read; at Contact they leave again
-  const broad = swing(clamp((y / vh - 0.25) / 0.6, 0, 1)) * (1 - swing(clamp(((y + vh - last.offsetTop) / vh - 0.4) / 0.55, 0, 1)));
-  const detail = (v) => v + (1 - v) * broad; // dim and ground belong to the detailed picture only
-  painter.scroll(y, clamp(y / max, 0, 1), { broad, dim: detail(1 - 0.46 * out), ground: detail(0.34 + 0.4 * out) });
+  queued = false; const y = scrollY, vh = innerHeight, up = clamp(y / (vh * 0.72), 0, 1);
+  const land = clamp((y + vh - last.offsetTop) / vh, 0, 1), rise = land > 0 ? 1 - land * (SMALL ? 1.3 : 1.05) : swing(up) * (0.9 + 0.1 * clamp(y / (vh * 6), 0, 1));
+  root.classList.toggle("up", rise > 0.45);
+  if (painter) painter.scroll(y, rise, 1 - 0.62 * clamp(1 - rise * 2.2, 0, 1));
 }
 addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(scrolled); } }, { passive: true });
-const links = [...D.querySelectorAll("#nav a")];
+const links = [...D.querySelectorAll("#nav a,.p-nav a")];
 const spy = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((a) => (a.hash === "#" + e.target.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"))); }), { rootMargin: "-45% 0px -54% 0px" });
 D.querySelectorAll("main>section").forEach((n) => spy.observe(n));
+D.querySelector(".p-nav").addEventListener("click", (e) => { if (e.target.closest("a")) $("panel").hidePopover(); });
+
+/* ---------- the sun can be dragged along its path: it sets the time of the whole page ---------- */
+const orb = $("orb"); let grab = null, orbSoon = 0;
+function setOrb() {
+  const on = !!painter && sky.sunVis > 0.12 && sky.el > -1; orb.hidden = !on; put("hint", on ? "Drag the sun to change the time." : "The sky is wet paint. Drag to paint on it."); if (!on) return;
+  const p = painter.sunAt(sky); orb.style.left = p.x + "px"; orb.style.top = p.y + "px";
+}
+orb.addEventListener("pointerdown", (e) => {
+  if (!painter || e.button) return; e.preventDefault(); orb.setPointerCapture(e.pointerId);
+  const t0 = midnight(); grab = [];
+  for (let m = 0; m < 1440; m += 4) { const s = skyAt({ ms: t0 + m * 60000, lat: S.lat, lon: S.lon, wx: S.wx, cond: S.cond }); if (s.el > -1.2) grab.push({ m, ...painter.sunAt(s) }); }
+});
+orb.addEventListener("pointermove", (e) => {
+  if (!grab || !grab.length) return;
+  let best = grab[0]; for (const g of grab) if (Math.abs(g.x - e.clientX) < Math.abs(best.x - e.clientX)) best = g;
+  // past the ends of its path the sun goes under, and the night comes
+  const ends = [grab[0], grab.at(-1)].sort((a, b) => a.x - b.x), over = e.clientX - clamp(e.clientX, ends[0].x, ends[1].x);
+  S.minute = clamp(Math.round(best.m + (over ? (best === grab[0] ? -1 : 1) * Math.min(180, Math.abs(over) * 1.4) : 0)), 0, 1439);
+  sky = now(); const at = painter.sunAt(sky); painter.hold(at.x, at.y, true); readout();
+  if (!orbSoon) orbSoon = setTimeout(() => { orbSoon = 0; change(true); }, 110);
+});
+const drop = () => { if (!grab) return; grab = null; painter.hold(0, 0, false); change(true); };
+orb.addEventListener("pointerup", drop); orb.addEventListener("pointercancel", drop);
 
 /* ---------- painting by hand ---------- */
-const free = (t) => t instanceof Element && t.closest(".open") && !t.closest("a,button,p,h2,h3,ul,ol,dl,.stone,#panel");
+const free = (t) => t instanceof Element && !t.closest("a,button,p,h2,h3,li,dt,dd,summary,#panel,#orb,#nav");
 let brush = null, colour = 0;
 const pigments = () => [[0.93, 0.29, 0.13], colours.light, mix3(sky.hor, [1, 1, 1], 0.35), [0.98, 0.73, 0.22], mix3(sky.zen, [0.35, 0.75, 0.85], 0.5), [0.99, 0.96, 0.9]];
 const vary = (c) => c.map((v) => clamp(v * (0.86 + Math.random() * 0.28), 0, 1));
 let px = 0, py = 0, seen = false;
 addEventListener("pointermove", (e) => {
-  if (!painter || e.pointerType === "touch") return;
+  if (!painter) return;
   const dx = seen ? e.clientX - px : 0, dy = seen ? e.clientY - py : 0; px = e.clientX; py = e.clientY; seen = true;
   painter.point(px, py, dx, dy);
   if (!brush) return;
@@ -174,7 +208,7 @@ addEventListener("pointerdown", (e) => {
 const lift = () => { if (brush) { brush = null; root.classList.remove("painting"); } };
 addEventListener("pointerup", lift); addEventListener("pointercancel", lift); addEventListener("blur", lift);
 addEventListener("click", (e) => {
-  if (!painter || FINE || !free(e.target)) return;
+  if (!painter || FINE || !free(e.target) || !e.target.closest("#hero,#contact")) return;
   const c = pigments()[colour % 6];
   for (let i = 0; i < 9; i++) { const a = (i / 9) * 6.283 + Math.random(); painter.dab(e.clientX + Math.cos(a) * 26, e.clientY + Math.sin(a) * 26, -Math.sin(a), Math.cos(a), vary(c), 1); }
 });
@@ -191,16 +225,17 @@ D.addEventListener("click", async (e) => {
 /* ---------- start ---------- */
 (async () => {
   try {
-    const p = createPainter($("sky"), { still: STILL, small: SMALL, onLost(gone) { root.classList.toggle("gl", !gone); root.classList.toggle("lettered", !gone); if (!gone) letter(); } });
+    const p = createPainter($("sky"), { still: STILL, small: SMALL, onLost(gone) { root.classList.toggle("gl", !gone); root.classList.toggle("wet", !gone); } });
     if (!p) return;
     // The weather decides the first picture. Wait for it, but not for long.
-    await Promise.all([p.ready(sky), Promise.race([Promise.all([D.fonts.load("100px Rozha"), located]), new Promise((r) => setTimeout(r, 700))])]);
-    painter = p; p.onResize = () => { painter.name(letterSpec()); };
+    const face = D.fonts.load("100px Rakkas");
+    await Promise.all([p.ready(sky), Promise.race([Promise.all([face, located]), new Promise((r) => setTimeout(r, 700))])]);
+    painter = p; p.onResize = () => { letter(); setOrb(); };
     if (paintedSky !== sky) paintedSky = sky;
-    p.sky(sky, "paint"); root.classList.add("gl");
-    D.fonts.load("100px Rozha").then(() => { letter(); root.classList.add("lettered"); });
-    p.run(true); scrolled();
-    const hint = $("hint"); hint.textContent = FINE ? "Drag across the sky to paint on it." : "Tap the sky to paint on it."; hint.hidden = false;
+    p.sky(sky, "paint"); root.classList.add("gl"); if (FINE) root.classList.add("fine");
+    face.then(() => { letter(); root.classList.add("wet"); new ResizeObserver(relay).observe(D.querySelector("main")); });
+    p.run(true); scrolled(); setOrb();
+    $("hint").hidden = false;
     window.__painter = p;
   } catch (err) { console.warn("The sky is not painted:", err.message); }
 })();

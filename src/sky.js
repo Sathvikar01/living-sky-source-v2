@@ -127,7 +127,6 @@ export const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp
 export const luma = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 export const luminance = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-export const contrast = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 function palette(el, rising, w) {
   let i = 0; while (i < PAL.length - 2 && el > PAL[i + 1][0]) i++;
   const a = PAL[i], b = PAL[i + 1], t = clamp((el - a[0]) / (b[0] - a[0]), 0, 1);
@@ -138,6 +137,7 @@ function palette(el, rising, w) {
   const k = clamp(w.cloud * 0.5 + w.rain * 0.25 + w.storm * 0.3 + w.fog * 0.3, 0, 0.95);
   const dark = 1 - 0.12 * w.cloud - 0.22 * w.rain - 0.42 * w.storm;
   zen = grey(zen, k, 1.05).map((x) => x * dark); hor = grey(hor, k * 0.9, 1.1).map((x) => x * dark);
+  if (w.storm) [zen, hor] = [zen, hor].map((c) => mix3(c, [c[0] * 0.8, c[1] * 1.02, c[2] * 1.42], w.storm));
   amb = grey(amb, k * 0.6, 1).map((x) => x * (1 - 0.1 * w.cloud - 0.2 * w.rain - 0.35 * w.storm));
   if (w.snow > 0) zen = mix3(zen, [luma(zen) * 1.1 + 0.05, luma(zen) * 1.12 + 0.06, luma(zen) * 1.2 + 0.08], w.snow * 0.5);
   const fogc = mix3(hor, [luma(hor) + 0.08, luma(hor) + 0.09, luma(hor) + 0.12], 0.6);
@@ -158,20 +158,19 @@ export function skyAt({ ms, lat, lon, wx = null, cond = null }) {
     sunVis: smooth(-1.5, 1.5, el) * (1 - w.cloud * 0.8) * (1 - w.fog * 0.6),
     sunGlow: smooth(-9, 3, el) * (1 - w.cloud * 0.65) * (1 - w.storm * 0.8),
     night: 1 - smooth(-14, -4, el), day: smooth(2, 16, el),
+    // 1: the open sky is light and the text is dark ink. 0: the sky is dark and the text is pale paint.
+    ink: el > 0.6 && w.storm < 0.5 ? 1 : 0,
     moonVis: smooth(-2, 3, mn.el) * (1 - 0.75 * smooth(0, 20, el)) * (1 - w.cloud * 0.75) };
   return s;
 }
 
-/* Colours of the page, mixed from the colours of the sky. Text stays light, so the
-   sheet is scaled to one fixed, dark luminance: contrast does not depend on the weather. */
+/* Colours of the page, mixed from the colours of the sky. The text is on the open sky, high above
+   the land. The painter keeps that part light (dark ink) or dark (pale paint): see write() in gl.js. */
 export function pageColours(s) {
-  // a near-neutral dark with a breath of the sky in it
-  const mid = mix3(s.zen, s.hor, 0.5), grey = luma(mid), rich = mid.map((v) => grey + (v - grey) * 0.16);
-  const toLum = (c, target) => { let lo = 0, hi = 6; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (luminance(c.map((v) => clamp(v * m, 0, 1))) > target) hi = m; else lo = m; } return c.map((v) => clamp(v * lo, 0, 1)); };
-  const sheet = toLum(rich, 0.0095);
-  const light = s.night > 0.6 ? [0.95, 0.87, 0.66] : mix3([1, 0.8, 0.45], s.sun, 0.25);
-  // The name sits in the lower half of the sky.
-  const behind = mix3(s.hor, s.zen, 0.5), pale = [1, 0.965, 0.88], ink = [0.075, 0.085, 0.27];
-  return { sheet, light, name: contrast(pale, behind) >= contrast(ink, behind) ? pale : ink };
+  const mid = mix3(s.zen, s.hor, 0.35), l = luma(mid);
+  const sheet = mid.map((v) => clamp(s.ink ? 0.665 + 0.285 * l + (v - l) * 1.02 : l * 0.64 + 0.012 + (v - l) * 0.92, 0, 1));
+  const light = s.ink ? [0.78, 0.2, 0.06] : s.night > 0.6 ? [0.95, 0.84, 0.55] : [1, 0.76, 0.4];
+  const pale = [1, 0.965, 0.88], ink = [0.075, 0.075, 0.25];
+  return { sheet, light, read: s.ink ? ink : pale };
 }
 export const css = (c) => `rgb(${c.map((v) => Math.round(clamp(v, 0, 1) * 255)).join(" ")})`;
