@@ -42,6 +42,14 @@ const ABOUT = {
     { lead: "AI Generalist Accelerator", detail: "Completed · 2025" },
     { lead: "Endurance runner", detail: "10Ks between builds." },
   ],
+  /* the same contest results as above, one entry for each contest, for the chart */
+  ranks: [
+    { when: "May", rank: 281 },
+    { when: "June", rank: 56 },
+    { when: "August", rank: 202 },
+    { when: "October", rank: 27, note: "of 4,094 ranked, 53,000+ participants" },
+  ],
+  since: "2026",
   closing: "Always up for a hard problem.",
 };
 const EXPERIENCE = {
@@ -57,6 +65,13 @@ const EXPERIENCE = {
   stack: ["Python", "FastAPI", "BGE-M3", "FAISS", "LangGraph"],
   repo: "https://github.com/Sathvikar01/Anvaya", year: "2026",
 };
+const METRICS = [
+  { value: "15", label: "Partitions" },
+  { value: "22,413", label: "Chunks" },
+  { value: "0.39", unit: "ms", label: "P50 retrieval" },
+  { value: "0.8908", label: "Recall@10" },
+  { value: "0.5371", label: "MRR@10" },
+];
 const PIPELINE = ["VOICE IN", "TRANSCRIBE", "BGE-M3 EMBED", "FAISS RETRIEVE", "EVIDENCE CHECK", "CITED ANSWER"];
 const PROJECTS = [
   { id:"ghost", name:"Ghost Data Audit Agent", shortName:"Ghost Data", domain:"ai", tier:"featured-1",
