@@ -13,7 +13,7 @@ The computer was busy with other work, so load times vary between runs. Read the
 | Passes per frame | 8 | 1, plus the lettering on screen and a few new strokes | Source |
 | Page ready (DOMContentLoaded), local server | 24 s and 43 s | 0.2 to 0.6 s in four runs | Before: two cold runs. After: one cold run and three repeat loads |
 | Frame interval, median and p95, 1366 × 768 | about 67 ms median | 17 and 17 to 18 ms | `requestAnimationFrame` |
-| `index.html` | 176,977 B (57.3 kB gzip) | 114,256 B (40.9 kB gzip) | File size |
+| `index.html` | 176,977 B (57.3 kB gzip) | 114,295 B (40.9 kB gzip) | File size |
 | Web fonts | 3 families from Google | 3 files from this site, 56.7 kB | File size |
 | `backdrop-filter` glass panes | 42 | 0 | Source |
 
